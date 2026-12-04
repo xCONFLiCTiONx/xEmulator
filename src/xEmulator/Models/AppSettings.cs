@@ -51,4 +51,11 @@ public sealed class AppSettings
     public List<string> FavoritePackages { get; set; } = new();
     public List<string> CustomGamePackages { get; set; } = new();
     public List<KeymapProfile> KeymapProfiles { get; set; } = new();
+
+    // Main launcher window placement & state persistence
+    public double? WindowLeft { get; set; }
+    public double? WindowTop { get; set; }
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
 }

@@ -213,6 +213,46 @@ public static class Win32Native
         }
     }
 
+    public static void RestoreWindowPlacement(
+        Window window,
+        double? savedLeft,
+        double? savedTop,
+        double? savedWidth,
+        double? savedHeight,
+        bool savedMaximized)
+    {
+        if (savedLeft.HasValue && savedTop.HasValue && savedWidth.HasValue && savedHeight.HasValue &&
+            savedWidth.Value >= window.MinWidth && savedHeight.Value >= window.MinHeight)
+        {
+            var vLeft = SystemParameters.VirtualScreenLeft;
+            var vTop = SystemParameters.VirtualScreenTop;
+            var vWidth = SystemParameters.VirtualScreenWidth;
+            var vHeight = SystemParameters.VirtualScreenHeight;
+            var wa = SystemParameters.WorkArea;
+
+            double w = Math.Min(savedWidth.Value, Math.Max(window.MinWidth, vWidth));
+            double h = Math.Min(savedHeight.Value, Math.Max(window.MinHeight, wa.Height));
+
+            double x = Math.Max(vLeft, Math.Min(savedLeft.Value, vLeft + vWidth - w));
+            double y = Math.Max(vTop, Math.Min(savedTop.Value, vTop + vHeight - Math.Min(h, 80)));
+
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Width = w;
+            window.Height = h;
+            window.Left = x;
+            window.Top = y;
+        }
+        else
+        {
+            ClampWindowToWorkArea(window);
+        }
+
+        if (savedMaximized)
+        {
+            window.WindowState = WindowState.Maximized;
+        }
+    }
+
     public static void ApplyDarkWindowChrome(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return;

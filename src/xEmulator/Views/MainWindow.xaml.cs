@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private List<GameEntry> _allGames = new();
     private readonly ObservableCollection<GameEntry> _filteredGames = new();
     private bool _isLoadingUi;
+    private bool _windowReadyForPersistence;
 
     public MainWindow()
     {
@@ -35,13 +36,24 @@ public partial class MainWindow : Window
 
         GamesItemsControl.ItemsSource = _filteredGames;
 
+        _settings = _settingsService.Load();
+
         SourceInitialized += (_, _) =>
         {
             Win32Native.ApplyDarkWindowChrome(this);
-            Win32Native.ClampWindowToWorkArea(this);
+            Win32Native.RestoreWindowPlacement(
+                this,
+                _settings.WindowLeft,
+                _settings.WindowTop,
+                _settings.WindowWidth,
+                _settings.WindowHeight,
+                _settings.WindowMaximized);
         };
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
+        LocationChanged += (_, _) => { if (_windowReadyForPersistence) SaveWindowPlacement(); };
+        SizeChanged += (_, _) => { if (_windowReadyForPersistence) SaveWindowPlacement(); };
+        StateChanged += (_, _) => { if (_windowReadyForPersistence) SaveWindowPlacement(); };
 
         _engine.StateChanged += Engine_StateChanged;
         _engine.LogReceived += Engine_LogReceived;
@@ -94,11 +106,11 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        Win32Native.ClampWindowToWorkArea(this);
-        _settings = _settingsService.Load();
         PopulateMonitors();
         BindSettingsToUi();
         RefreshAvdStatusUi();
+        _windowReadyForPersistence = true;
+        SaveWindowPlacement();
         _inputHook.Start();
         _hudVisibilityTimer.Start();
 
@@ -135,10 +147,34 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        SaveWindowPlacement();
         _hudVisibilityTimer.Stop();
         _inputHook.Dispose();
         _hud.Close();
         _engine.Dispose();
+    }
+
+    private void SaveWindowPlacement()
+    {
+        try
+        {
+            bool isMax = WindowState == WindowState.Maximized;
+            var bounds = (WindowState == WindowState.Normal)
+                ? new Rect(Left, Top, Width, Height)
+                : RestoreBounds;
+
+            if (bounds.Width >= MinWidth && bounds.Height >= MinHeight &&
+                !double.IsInfinity(bounds.Left) && !double.IsNaN(bounds.Left))
+            {
+                _settings.WindowLeft = bounds.Left;
+                _settings.WindowTop = bounds.Top;
+                _settings.WindowWidth = bounds.Width;
+                _settings.WindowHeight = bounds.Height;
+            }
+            _settings.WindowMaximized = isMax;
+            _settingsService.Save(_settings);
+        }
+        catch { }
     }
 
     private void PopulateMonitors()
