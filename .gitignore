@@ -1,0 +1,30 @@
+# Build outputs
+bin/
+obj/
+publish/
+release/
+dist/
+*-Setup.exe
+
+# User & IDE files
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+
+# Local configs, secrets, databases, logs
+.env
+.env.*
+settings.json
+*.db
+*.sqlite
+*.log
+*.pow
+*.pfx
+*.key
+*.crt
+Backups/
+Downloads/
+Logs/
+Snapshots/

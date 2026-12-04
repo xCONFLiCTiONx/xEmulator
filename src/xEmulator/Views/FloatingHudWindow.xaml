@@ -1,0 +1,68 @@
+<Window x:Class="xEmulator.Views.FloatingHudWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave">
+
+    <Grid HorizontalAlignment="Center" VerticalAlignment="Top">
+        <!-- Collapsed subtle top-edge pill handle -->
+        <Border x:Name="CollapsedHandle"
+                Width="112" Height="7"
+                Background="#DD1A1A1E"
+                BorderBrush="#CCF38020"
+                BorderThickness="1,0,1,1"
+                CornerRadius="0,0,7,7"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Cursor="Hand">
+            <Border Width="38" Height="2.5" CornerRadius="1.5" Background="#F38020" VerticalAlignment="Center" HorizontalAlignment="Center" />
+        </Border>
+
+        <!-- Expanded gaming control bar -->
+        <Border x:Name="ExpandedBar"
+                Visibility="Collapsed"
+                Background="#EE151518"
+                BorderBrush="#CC2C2C33"
+                BorderThickness="1,0,1,1"
+                CornerRadius="0,0,14,14"
+                Padding="10,7,10,8">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="xEMULATOR" Foreground="#F38020" FontWeight="Bold" FontSize="10.5"
+                           VerticalAlignment="Center" Margin="4,0,10,0" />
+
+                <Button Content="Back" Click="Back_Click" Style="{StaticResource DarkButton}" Padding="10,4" FontSize="12" Margin="2,0" ToolTip="Android Back (Mouse Back / Esc)" />
+                <Button Content="Home" Click="Home_Click" Style="{StaticResource DarkButton}" Padding="10,4" FontSize="12" Margin="2,0" ToolTip="Android Home (Alt+H)" />
+                <Button Content="Apps" Click="Recents_Click" Style="{StaticResource DarkButton}" Padding="10,4" FontSize="12" Margin="2,0" ToolTip="Recent Apps" />
+
+                <Border Width="1" Height="18" Background="#2C2C33" Margin="6,0" />
+
+                <Button x:Name="DisplayModeBtn" Content="Maximized (F11)" Click="ToggleFullscreen_Click"
+                        Style="{StaticResource AccentTintedButton}" Padding="10,4" FontSize="12" Margin="2,0"
+                        ToolTip="Toggle True Fullscreen / Maximized Window (F11)" />
+
+                <Button x:Name="KeymapBtn" Content="Keymap: OFF (F9)" Click="ToggleKeymap_Click"
+                        Style="{StaticResource DarkButton}" Padding="10,4" FontSize="12" Margin="2,0"
+                        ToolTip="Toggle WASD + Keyboard-to-Thumb overlay (F9)" />
+
+                <Border Width="1" Height="18" Background="#2C2C33" Margin="6,0" />
+
+                <Button Content="Vol -" Click="VolDown_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" />
+                <Button Content="Vol +" Click="VolUp_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" />
+                <Button Content="Shot" Click="Screenshot_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" ToolTip="Save Screenshot" />
+                <Button Content="Save" Click="SaveSnapshot_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" ToolTip="Quick Save Snapshot" />
+
+                <Border Width="1" Height="18" Background="#2C2C33" Margin="6,0" />
+
+                <Button Content="Launcher" Click="ShowLauncher_Click" Style="{StaticResource PrimaryButton}" Padding="10,4" FontSize="12" Margin="2,0" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
