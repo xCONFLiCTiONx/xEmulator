@@ -275,10 +275,25 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{Binding Category}" FontSize="11.5" Foreground="#A1A1AA" VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" Content="Play" Tag="{Binding}" Click="PlayGame_Click"
-                                                    Style="{StaticResource PrimaryButton}" Padding="18,6" FontSize="12.5" />
+                                            <TextBlock Text="{Binding Category}" FontSize="11.5" Foreground="#A1A1AA" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                            <Button Grid.Column="1" Content="Remove" Tag="{Binding}" Click="RemoveGame_Click"
+                                                    Padding="10,6" FontSize="12" Margin="0,0,6,0"
+                                                    ToolTip="Uninstall game from Android and remove from library">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource DangerButton}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSystemApp}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                            <Button Grid.Column="2" Content="Play" Tag="{Binding}" Click="PlayGame_Click"
+                                                    Style="{StaticResource PrimaryButton}" Padding="16,6" FontSize="12.5" />
                                         </Grid>
                                     </Grid>
                                 </Border>

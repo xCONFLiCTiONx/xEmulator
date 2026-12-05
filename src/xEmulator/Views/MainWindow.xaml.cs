@@ -522,6 +522,38 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void RemoveGame_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: GameEntry entry } || entry.IsSystemApp) return;
+
+        bool engineRunning = _engine.State == EngineState.Running;
+        string prompt = engineRunning
+            ? $"Uninstall '{entry.DisplayName}' ({entry.PackageName}) from Android and remove it from your library?"
+            : $"Remove '{entry.DisplayName}' ({entry.PackageName}) from the launcher list?\n\nNote: The engine is currently stopped, so this only removes it from the list. Start the engine first if you also want to uninstall the app from Android.";
+
+        if (!DarkDialogWindow.ShowConfirm(this, engineRunning ? "Uninstall Game?" : "Remove Game?", prompt, engineRunning ? "Uninstall" : "Remove"))
+            return;
+
+        if (engineRunning)
+        {
+            SetFooter($"Uninstalling {entry.DisplayName}...");
+            var (ok, msg) = await _engine.UninstallPackageAsync(entry.PackageName);
+            if (!ok)
+            {
+                SetFooter($"Uninstall failed: {msg}");
+                DarkDialogWindow.ShowInfo(this, "Uninstall Failed", msg);
+                return;
+            }
+        }
+
+        _settings.CustomGamePackages.RemoveAll(p => p.Equals(entry.PackageName, StringComparison.OrdinalIgnoreCase));
+        _settings.FavoritePackages.RemoveAll(p => p.Equals(entry.PackageName, StringComparison.OrdinalIgnoreCase));
+        _settingsService.Save(_settings);
+
+        await RefreshLibraryAsync();
+        SetFooter(engineRunning ? $"Uninstalled {entry.DisplayName}." : $"Removed {entry.DisplayName} from library.");
+    }
+
     private async void StopEngine_Click(object sender, RoutedEventArgs e)
     {
         SetFooter("Stopping engine and saving Quick Boot state...");

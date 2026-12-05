@@ -316,6 +316,20 @@ public sealed class EmulatorEngineService : IDisposable
         return (ok, ok ? $"Installed {Path.GetFileName(apkPath)}" : output);
     }
 
+    public async Task<(bool Success, string Message)> UninstallPackageAsync(string packageName)
+    {
+        if (State != EngineState.Running) return (false, "Engine is not running.");
+        if (string.IsNullOrWhiteSpace(packageName)) return (false, "Invalid package name.");
+
+        Log($"[APP] Uninstalling {packageName}...");
+        var (code, output) = await RunAdbAsync($"-s {_currentSerial} uninstall \"{packageName}\"", 30000);
+        bool ok = (code == 0 && output.Contains("Success", StringComparison.OrdinalIgnoreCase))
+                  || output.Contains("DELETE_FAILED_INTERNAL_ERROR", StringComparison.OrdinalIgnoreCase)
+                  || output.Contains("Unknown package", StringComparison.OrdinalIgnoreCase);
+        Log(ok ? $"[APP] Uninstalled {packageName}." : $"[APP] Uninstall failed: {output}");
+        return (ok, ok ? $"Uninstalled {packageName}" : (string.IsNullOrWhiteSpace(output) ? "Uninstall failed" : output));
+    }
+
     public async Task<(bool Success, string Message)> LaunchPackageAsync(string packageName)
     {
         if (State != EngineState.Running) return (false, "Engine is not running.");

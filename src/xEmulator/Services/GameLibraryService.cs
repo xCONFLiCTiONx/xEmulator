@@ -55,11 +55,12 @@ public sealed class GameLibraryService
                 .OrderBy(p => p)
                 .ToList();
 
+            // Keep cached package list in sync with what is actually installed on Android
+            settings.CustomGamePackages = packages.ToList();
+
             foreach (var pkg in packages)
             {
                 items.Add(BuildEntry(pkg, settings));
-                if (!settings.CustomGamePackages.Contains(pkg, StringComparer.OrdinalIgnoreCase))
-                    settings.CustomGamePackages.Add(pkg);
             }
         }
 
