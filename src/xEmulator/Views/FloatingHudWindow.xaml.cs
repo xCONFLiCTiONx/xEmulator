@@ -37,6 +37,8 @@ public partial class FloatingHudWindow : Window
             var exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE).ToInt64();
             exStyle |= Win32Native.WS_EX_NOACTIVATE | Win32Native.WS_EX_TOOLWINDOW;
             Win32Native.SetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE, new IntPtr(exStyle));
+            Win32Native.SetWindowPos(hwnd, Win32Native.HWND_TOPMOST, 0, 0, 0, 0,
+                Win32Native.SWP_FRAMECHANGED | Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE);
         };
     }
 
@@ -48,18 +50,42 @@ public partial class FloatingHudWindow : Window
             ? screens[monitorIndex]
             : System.Windows.Forms.Screen.PrimaryScreen ?? screens[0];
 
-        // Convert physical pixels to WPF DIPs
-        var source = PresentationSource.FromVisual(this);
-        double dpiX = source?.CompositionTarget?.TransformFromDevice.M11 ?? 1.0;
-        double dpiY = source?.CompositionTarget?.TransformFromDevice.M22 ?? 1.0;
+        // Convert physical pixels to WPF DIPs (GetDpi works even before the HWND exists, unlike PresentationSource)
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        double dpiX = 1.0 / dpi.DpiScaleX;
+        double dpiY = 1.0 / dpi.DpiScaleY;
 
         UpdateLayout();
+        double width = ActualWidth > 1 ? ActualWidth : DesiredSize.Width;
+        if (width <= 1) width = 112;
+
         double screenLeft = screen.Bounds.Left * dpiX;
         double screenTop = screen.Bounds.Top * dpiY;
         double screenWidth = screen.Bounds.Width * dpiX;
 
-        Left = screenLeft + (screenWidth - ActualWidth) / 2.0;
+        Left = screenLeft + (screenWidth - width) / 2.0;
         Top = screenTop;
+    }
+
+    /// <summary>
+    /// Guarantees the HUD sits above <paramref name="emulatorHwnd"/> in the topmost z-order without
+    /// activating it. When Windows promotes a borderless fullscreen emulator window above existing
+    /// HWND_TOPMOST windows, a plain SetWindowPos(HWND_TOPMOST) is often ignored because the window
+    /// already carries WS_EX_TOPMOST — toggling NOTOPMOST -> TOPMOST forces DWM to re-promote it.
+    /// Only flips when actually behind the emulator (or when <paramref name="force"/> is true) so there is no flicker.
+    /// </summary>
+    public void EnsureTopmost(IntPtr emulatorHwnd = default, bool force = false)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || !IsVisible) return;
+
+        bool behind = force || (emulatorHwnd != IntPtr.Zero && !Win32Native.IsWindowAbove(hwnd, emulatorHwnd));
+        if (!behind) return;
+
+        Win32Native.SetWindowPos(hwnd, Win32Native.HWND_NOTOPMOST, 0, 0, 0, 0,
+            Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE);
+        Win32Native.SetWindowPos(hwnd, Win32Native.HWND_TOPMOST, 0, 0, 0, 0,
+            Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_SHOWWINDOW);
     }
 
     public void UpdateBadges(bool isTrueFullscreen, bool keymapEnabled)

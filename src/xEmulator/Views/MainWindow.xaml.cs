@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly MouseThumbHookService _inputHook;
     private readonly FloatingHudWindow _hud = new();
     private readonly DispatcherTimer _hudVisibilityTimer;
+    private readonly DispatcherTimer _hudPostFocusTimer;
 
     private AppSettings _settings = new();
     private List<GameEntry> _allGames = new();
@@ -57,6 +58,20 @@ public partial class MainWindow : Window
 
         _engine.StateChanged += Engine_StateChanged;
         _engine.LogReceived += Engine_LogReceived;
+        _viewport.Log += AppendLog;
+        // React instantly to focus changes, plus a 120ms follow-up after DWM finishes fullscreen band promotion
+        _hudPostFocusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _hudPostFocusTimer.Tick += (_, _) =>
+        {
+            _hudPostFocusTimer.Stop();
+            UpdateHudVisibility();
+        };
+        _viewport.ForegroundChanged += () =>
+        {
+            Dispatcher.BeginInvoke(UpdateHudVisibility);
+            _hudPostFocusTimer.Stop();
+            _hudPostFocusTimer.Start();
+        };
         _viewport.FullscreenStateChanged += isFs =>
         {
             Dispatcher.Invoke(() =>
@@ -69,7 +84,17 @@ public partial class MainWindow : Window
         // Wire hotkeys & HUD events
         _inputHook.ToggleFullscreenHotkey += () => Dispatcher.Invoke(() => _viewport.ToggleDisplayMode(_settings.TargetMonitorIndex));
         _inputHook.ToggleKeymapHotkey += () => Dispatcher.Invoke(ToggleKeymapOverlay);
-        _inputHook.ShowHudHotkey += () => Dispatcher.Invoke(() => { if (_hud.IsVisible) _hud.ExpandTemporarily(); });
+        _inputHook.ShowHudHotkey += () => Dispatcher.Invoke(() =>
+        {
+            if (_engine.State != EngineState.Running) return;
+            if (!_hud.IsVisible)
+            {
+                _hud.Show();
+                _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay);
+            }
+            _hud.EnsureTopmost(_viewport.EmulatorHwnd, force: true);
+            _hud.ExpandTemporarily();
+        });
 
         _hud.BackRequested += () => _ = _engine.SendBackAsync();
         _hud.HomeRequested += () => _ = _engine.SendHomeAsync();
@@ -121,6 +146,7 @@ public partial class MainWindow : Window
             if (await _engine.DetectAlreadyRunningAsync(_settings.AndroidSdkPath))
             {
                 AppendLog("[ENGINE] Attached to already-running Android Emulator.");
+                UpdateHudVisibility();
             }
         }
 
@@ -149,8 +175,10 @@ public partial class MainWindow : Window
     {
         SaveWindowPlacement();
         _hudVisibilityTimer.Stop();
+        _hudPostFocusTimer.Stop();
         _inputHook.Dispose();
         _hud.Close();
+        _viewport.Dispose();
         _engine.Dispose();
     }
 
@@ -322,6 +350,17 @@ public partial class MainWindow : Window
         if (_engine.State != EngineState.Running)
         {
             SetFooter(forceColdBoot ? "Cold booting Android gaming engine..." : "Starting Android gaming engine (Quick Boot)...");
+
+            // Spawn the emulator window at the top-left of the target monitor...
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            var target = (_settings.TargetMonitorIndex >= 0 && _settings.TargetMonitorIndex < screens.Length)
+                ? screens[_settings.TargetMonitorIndex]
+                : System.Windows.Forms.Screen.PrimaryScreen ?? screens[0];
+            _sdkService.SetEmulatorStartPosition(_settings.AvdName, target.WorkingArea.X, target.WorkingArea.Y);
+
+            // ...and grab it the instant it appears (seconds into boot) instead of after Android finishes booting.
+            _ = _viewport.AttachAndApplyModeAsync(_settings.DefaultDisplayMode, _settings.TargetMonitorIndex, _settings.HideSideToolbar, timeoutMs: 150000);
+
             var started = await _engine.StartAsync(_settings, forceColdBoot: forceColdBoot);
             if (!started)
             {
@@ -332,9 +371,17 @@ public partial class MainWindow : Window
             await RefreshLibraryAsync();
         }
 
+        // Re-apply after boot (Android rotation/resizes happen now) and keep the window pinned for a while.
         await _viewport.AttachAndApplyModeAsync(_settings.DefaultDisplayMode, _settings.TargetMonitorIndex, _settings.HideSideToolbar);
+        _viewport.ExtendPlacementEnforcement(TimeSpan.FromSeconds(10));
         _hud.PositionOnMonitor(_settings.TargetMonitorIndex);
         _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay);
+        UpdateHudVisibility();
+        if (_settings.ShowFloatingHud && _hud.IsVisible)
+        {
+            _hud.EnsureTopmost(_viewport.EmulatorHwnd, force: true);
+            _hud.ExpandTemporarily();
+        }
     }
 
     private void Engine_StateChanged(EngineState state, string status)
@@ -388,13 +435,19 @@ public partial class MainWindow : Window
         }
 
         bool focused = _viewport.IsEmulatorFocused() || _hud.IsMouseOver;
-        if (focused && !_hud.IsVisible)
+        if (focused)
         {
-            _hud.Show();
-            _hud.PositionOnMonitor(_settings.TargetMonitorIndex);
-            _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay);
+            bool justShown = false;
+            if (!_hud.IsVisible)
+            {
+                _hud.Show();
+                _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay); // also positions it
+                justShown = true;
+            }
+            // Guarantee the HUD sits above the fullscreen emulator window in the Win32 z-order.
+            _hud.EnsureTopmost(_viewport.EmulatorHwnd, force: justShown);
         }
-        else if (!focused && _hud.IsVisible)
+        else if (_hud.IsVisible)
         {
             _hud.Hide();
         }

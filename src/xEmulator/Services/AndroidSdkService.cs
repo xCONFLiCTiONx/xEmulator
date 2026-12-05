@@ -100,6 +100,39 @@ public sealed class AndroidSdkService
     public string GetAvdDirectoryPath(string avdName)
         => Path.Combine(GetAvdRootDir(), $"{avdName}.avd");
 
+    /// <summary>
+    /// Seeds the emulator's remembered window position (emulator-user.ini) so its window spawns at the
+    /// top-left of the target monitor instead of wherever it was last left. Placement is still enforced
+    /// by ViewportControllerService the moment the window appears.
+    /// </summary>
+    public void SetEmulatorStartPosition(string avdName, int x, int y)
+    {
+        try
+        {
+            var avdDir = GetAvdDirectoryPath(avdName);
+            if (!Directory.Exists(avdDir)) return;
+
+            var path = Path.Combine(avdDir, "emulator-user.ini");
+            var lines = File.Exists(path) ? File.ReadAllLines(path).ToList() : new List<string>();
+
+            void Set(string key, string value)
+            {
+                int idx = lines.FindIndex(l => l.TrimStart().StartsWith(key + " ", StringComparison.OrdinalIgnoreCase) ||
+                                               l.TrimStart().StartsWith(key + "=", StringComparison.OrdinalIgnoreCase));
+                var line = $"{key} = {value}";
+                if (idx >= 0) lines[idx] = line; else lines.Add(line);
+            }
+
+            Set("window.x", x.ToString());
+            Set("window.y", y.ToString());
+            File.WriteAllLines(path, lines);
+        }
+        catch
+        {
+            // Non-fatal: the viewport controller still moves the window when it appears.
+        }
+    }
+
     public (bool Success, string Message) DeleteAvd(string avdName)
     {
         try
