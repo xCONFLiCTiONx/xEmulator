@@ -110,6 +110,7 @@ public sealed class ViewportControllerService : IDisposable
     private void ApplyDisplayModeCore(DisplayModePreference mode, int monitorIndex, bool activate)
     {
         if (!RefreshHandleIfNeeded()) return;
+        if (Win32Native.IsHungAppWindow(_mainEmulatorHwnd)) return;
 
         _managed = true;
         _mode = mode;
@@ -121,7 +122,7 @@ public sealed class ViewportControllerService : IDisposable
         {
             // Strip titlebar, borders, and frame -> pure WS_POPUP borderless fullscreen covering entire monitor (including taskbar)
             if (Win32Native.IsIconic(_mainEmulatorHwnd) || Win32Native.IsZoomed(_mainEmulatorHwnd))
-                Win32Native.ShowWindow(_mainEmulatorHwnd, Win32Native.SW_RESTORE);
+                Win32Native.ShowWindowAsync(_mainEmulatorHwnd, Win32Native.SW_RESTORE);
 
             long style = Win32Native.GetWindowLongPtr(_mainEmulatorHwnd, Win32Native.GWL_STYLE).ToInt64();
             style &= ~(Win32Native.WS_CAPTION | Win32Native.WS_THICKFRAME | Win32Native.WS_MINIMIZEBOX |
@@ -145,7 +146,7 @@ public sealed class ViewportControllerService : IDisposable
                 Win32Native.HWND_TOP,
                 b.X, b.Y, b.Width, b.Height,
                 Win32Native.SWP_FRAMECHANGED | Win32Native.SWP_SHOWWINDOW | Win32Native.SWP_NOOWNERZORDER |
-                (activate ? 0u : Win32Native.SWP_NOACTIVATE));
+                Win32Native.SWP_ASYNCWINDOWPOS | (activate ? 0u : Win32Native.SWP_NOACTIVATE));
 
             IsTrueFullscreen = true;
         }
@@ -173,9 +174,9 @@ public sealed class ViewportControllerService : IDisposable
                 Win32Native.HWND_NOTOPMOST,
                 wa.X, wa.Y, wa.Width, wa.Height,
                 Win32Native.SWP_FRAMECHANGED | Win32Native.SWP_SHOWWINDOW |
-                (activate ? 0u : Win32Native.SWP_NOACTIVATE));
+                Win32Native.SWP_ASYNCWINDOWPOS | (activate ? 0u : Win32Native.SWP_NOACTIVATE));
 
-            Win32Native.ShowWindow(_mainEmulatorHwnd, Win32Native.SW_SHOWMAXIMIZED);
+            Win32Native.ShowWindowAsync(_mainEmulatorHwnd, Win32Native.SW_SHOWMAXIMIZED);
 
             IsTrueFullscreen = false;
         }
@@ -205,8 +206,9 @@ public sealed class ViewportControllerService : IDisposable
     public void FocusEmulator()
     {
         if (!RefreshHandleIfNeeded()) return;
+        if (Win32Native.IsHungAppWindow(_mainEmulatorHwnd)) return;
         if (Win32Native.IsIconic(_mainEmulatorHwnd))
-            Win32Native.ShowWindow(_mainEmulatorHwnd, IsTrueFullscreen ? Win32Native.SW_RESTORE : Win32Native.SW_SHOWMAXIMIZED);
+            Win32Native.ShowWindowAsync(_mainEmulatorHwnd, IsTrueFullscreen ? Win32Native.SW_RESTORE : Win32Native.SW_SHOWMAXIMIZED);
         Win32Native.ForceForeground(_mainEmulatorHwnd);
     }
 
@@ -266,12 +268,8 @@ public sealed class ViewportControllerService : IDisposable
                 bool haveMain = _mainEmulatorHwnd != IntPtr.Zero && Win32Native.IsWindow(_mainEmulatorHwnd);
                 if (!haveMain)
                 {
-                    // The emulator window just appeared -> place it before the user ever sees it at the emulator's own spot.
-                    if (TryAdoptEmulatorWindow())
-                    {
-                        Log?.Invoke("[VIEWPORT] Emulator window appeared - applying placement immediately.");
-                        ApplyDisplayModeCore(_mode, _monitorIndex, activate: true);
-                    }
+                    // Only adopt via the debounced timer so we never run cross-process Win32 calls inside the hook callback.
+                    ScheduleEnforce();
                     return;
                 }
 
@@ -301,7 +299,14 @@ public sealed class ViewportControllerService : IDisposable
 
     private void EnforcePlacement()
     {
-        if (!_managed || _mainEmulatorHwnd == IntPtr.Zero || !Win32Native.IsWindow(_mainEmulatorHwnd)) return;
+        if (!_managed) return;
+        if (_mainEmulatorHwnd == IntPtr.Zero || !Win32Native.IsWindow(_mainEmulatorHwnd))
+        {
+            if (TryAdoptEmulatorWindow())
+                ApplyDisplayModeCore(_mode, _monitorIndex, activate: false);
+            return;
+        }
+        if (Win32Native.IsHungAppWindow(_mainEmulatorHwnd)) return;
         if (!Win32Native.IsWindowVisible(_mainEmulatorHwnd) || Win32Native.IsIconic(_mainEmulatorHwnd)) return;
 
         // Fullscreen is always enforced (a borderless popup has no legitimate reason to move).
@@ -334,7 +339,7 @@ public sealed class ViewportControllerService : IDisposable
         {
             Log?.Invoke($"[VIEWPORT] Emulator moved itself to {r.Left},{r.Top}; snapping back to {_target.Left},{_target.Top}.");
             Win32Native.SetWindowPos(_mainEmulatorHwnd, IntPtr.Zero, _target.Left, _target.Top, 0, 0,
-                Win32Native.SWP_NOSIZE | Win32Native.SWP_NOZORDER | Win32Native.SWP_NOACTIVATE);
+                Win32Native.SWP_NOSIZE | Win32Native.SWP_NOZORDER | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_ASYNCWINDOWPOS);
         }
     }
 
@@ -414,7 +419,8 @@ public sealed class ViewportControllerService : IDisposable
 
     private void HideSideToolbar(IntPtr side)
     {
-        Win32Native.ShowWindow(side, Win32Native.SW_HIDE);
+        if (Win32Native.IsHungAppWindow(side)) return;
+        Win32Native.ShowWindowAsync(side, Win32Native.SW_HIDE);
         if (!_hiddenSideToolbars.Contains(side))
             _hiddenSideToolbars.Add(side);
     }
@@ -467,9 +473,7 @@ public sealed class ViewportControllerService : IDisposable
             if (!Win32Native.GetWindowRect(hwnd, out var rect)) return true;
             if (rect.Width < 20 || rect.Height < 20) return true;
 
-            var sb = new StringBuilder(256);
-            Win32Native.GetWindowText(hwnd, sb, sb.Capacity);
-            var title = sb.ToString();
+            var title = Win32Native.SafeGetWindowText(hwnd);
             var owner = Win32Native.GetWindow(hwnd, Win32Native.GW_OWNER);
 
             allOwned.Add((hwnd, rect.Width, rect.Height, owner));

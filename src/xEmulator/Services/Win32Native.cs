@@ -41,6 +41,11 @@ public static class Win32Native
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_ASYNCWINDOWPOS = 0x4000;
+
+    public const uint WM_GETTEXT = 0x000D;
+    public const uint SMTO_BLOCK = 0x0001;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
 
     public static readonly IntPtr HWND_TOP = new(0);
     public static readonly IntPtr HWND_TOPMOST = new(-1);
@@ -166,6 +171,43 @@ public static class Win32Native
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsHungAppWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd,
+        uint Msg,
+        IntPtr wParam,
+        StringBuilder lParam,
+        uint fuFlags,
+        uint uTimeout,
+        out IntPtr lpdwResult);
+
+    /// <summary>
+    /// Reads a window's title with a short timeout and SMTO_ABORTIFHUNG so a hung target process
+    /// can never block the caller's UI thread.
+    /// </summary>
+    public static string SafeGetWindowText(IntPtr hWnd, int maxChars = 256, uint timeoutMs = 150)
+    {
+        if (hWnd == IntPtr.Zero || IsHungAppWindow(hWnd)) return string.Empty;
+        var sb = new StringBuilder(maxChars);
+        var ok = SendMessageTimeout(
+            hWnd,
+            WM_GETTEXT,
+            new IntPtr(sb.Capacity),
+            sb,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            timeoutMs,
+            out _);
+        return ok != IntPtr.Zero ? sb.ToString() : string.Empty;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -233,14 +275,17 @@ public static class Win32Native
     /// <summary>
     /// Brings a window to the foreground even when Windows' foreground-lock would normally refuse
     /// (e.g. the user clicked elsewhere while the emulator was booting).
+    /// Skips AttachThreadInput if either window is hung to prevent cross-process UI deadlocks.
     /// </summary>
     public static void ForceForeground(IntPtr hwnd)
     {
-        if (hwnd == IntPtr.Zero) return;
+        if (hwnd == IntPtr.Zero || IsHungAppWindow(hwnd)) return;
         if (GetForegroundWindow() == hwnd) return;
         if (SetForegroundWindow(hwnd) && GetForegroundWindow() == hwnd) return;
 
         var fg = GetForegroundWindow();
+        if (fg != IntPtr.Zero && IsHungAppWindow(fg)) return;
+
         uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
         uint myThread = GetCurrentThreadId();
         bool attached = fgThread != 0 && fgThread != myThread && AttachThreadInput(myThread, fgThread, true);

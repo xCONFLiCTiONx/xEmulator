@@ -397,9 +397,16 @@ public sealed class EmulatorEngineService : IDisposable
 
     private async Task<bool> WaitForBootCompletedAsync(CancellationToken ct, TimeSpan timeout)
     {
-        var deadline = DateTime.UtcNow + timeout;
+        var startUtc = DateTime.UtcNow;
+        var deadline = startUtc + timeout;
         while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
         {
+            // Bail out early if qemu has already exited after the initial spawn window
+            if ((DateTime.UtcNow - startUtc).TotalSeconds > 6 && !IsQemuRunning() && (_emulatorLauncherProcess?.HasExited ?? true))
+            {
+                return false;
+            }
+
             var serial = await FindEmulatorSerialAsync();
             if (!string.IsNullOrWhiteSpace(serial))
             {

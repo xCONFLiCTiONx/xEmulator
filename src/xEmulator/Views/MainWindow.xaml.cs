@@ -351,15 +351,14 @@ public partial class MainWindow : Window
         {
             SetFooter(forceColdBoot ? "Cold booting Android gaming engine..." : "Starting Android gaming engine (Quick Boot)...");
 
-            // Spawn the emulator window at the top-left of the target monitor...
+            // Spawn the emulator window at the top-left of the target monitor.
+            // Wait until Android finishes booting before stripping window chrome (WS_POPUP) / resizing,
+            // so Qt/OpenGL surface creation and Quick Boot snapshot restore cannot deadlock mid-boot.
             var screens = System.Windows.Forms.Screen.AllScreens;
             var target = (_settings.TargetMonitorIndex >= 0 && _settings.TargetMonitorIndex < screens.Length)
                 ? screens[_settings.TargetMonitorIndex]
                 : System.Windows.Forms.Screen.PrimaryScreen ?? screens[0];
             _sdkService.SetEmulatorStartPosition(_settings.AvdName, target.WorkingArea.X, target.WorkingArea.Y);
-
-            // ...and grab it the instant it appears (seconds into boot) instead of after Android finishes booting.
-            _ = _viewport.AttachAndApplyModeAsync(_settings.DefaultDisplayMode, _settings.TargetMonitorIndex, _settings.HideSideToolbar, timeoutMs: 150000);
 
             var started = await _engine.StartAsync(_settings, forceColdBoot: forceColdBoot);
             if (!started)
@@ -386,7 +385,7 @@ public partial class MainWindow : Window
 
     private void Engine_StateChanged(EngineState state, string status)
     {
-        Dispatcher.Invoke(() =>
+        Dispatcher.BeginInvoke(() =>
         {
             StatusPillText.Text = status;
             string dotHex = state switch
@@ -414,7 +413,7 @@ public partial class MainWindow : Window
 
     private void AppendLog(string line)
     {
-        Dispatcher.Invoke(() =>
+        Dispatcher.BeginInvoke(() =>
         {
             if (LogTextBox.Text.Length > 28000)
                 LogTextBox.Text = LogTextBox.Text[^18000..];
@@ -424,7 +423,7 @@ public partial class MainWindow : Window
     }
 
     private void SetFooter(string text)
-        => Dispatcher.Invoke(() => FooterStatusText.Text = text);
+        => Dispatcher.BeginInvoke(() => FooterStatusText.Text = text);
 
     private void UpdateHudVisibility()
     {
