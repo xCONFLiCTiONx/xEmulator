@@ -17,6 +17,7 @@ public sealed class MouseThumbHookService : IDisposable
     private Win32Native.LowLevelProc? _mouseProc;
     private DateTime _lastKeyActionUtc = DateTime.MinValue;
     private DateTime _lastMouseActionUtc = DateTime.MinValue;
+    private DateTime _lastTopEdgeHudUtc = DateTime.MinValue;
 
     public event Action? ToggleFullscreenHotkey;
     public event Action? ToggleKeymapHotkey;
@@ -108,11 +109,30 @@ public sealed class MouseThumbHookService : IDisposable
         if (nCode >= 0 && _engine.State == EngineState.Running && _viewport.IsEmulatorFocused())
         {
             var settings = _getSettings();
-            if (!settings.EnableMouseThumbHelper)
-                return Win32Native.CallNextHookEx(_mouseHookId, nCode, wParam, lParam);
-
             int msg = wParam.ToInt32();
             var info = Marshal.PtrToStructure<Win32Native.MSLLHOOKSTRUCT>(lParam);
+
+            // Intentional top-edge click trigger: clicking the very top edge of the monitor
+            // always brings up and expands the floating HUD without swallowing the click.
+            if (msg == Win32Native.WM_LBUTTONDOWN && settings.ShowFloatingHud)
+            {
+                var screens = System.Windows.Forms.Screen.AllScreens;
+                var screen = (settings.TargetMonitorIndex >= 0 && settings.TargetMonitorIndex < screens.Length)
+                    ? screens[settings.TargetMonitorIndex]
+                    : System.Windows.Forms.Screen.PrimaryScreen ?? screens[0];
+
+                var b = screen.Bounds;
+                if (info.pt.X >= b.Left && info.pt.X < b.Right &&
+                    info.pt.Y >= b.Top && info.pt.Y <= b.Top + 10 &&
+                    (DateTime.UtcNow - _lastTopEdgeHudUtc).TotalMilliseconds > 250)
+                {
+                    _lastTopEdgeHudUtc = DateTime.UtcNow;
+                    ShowHudHotkey?.Invoke();
+                }
+            }
+
+            if (!settings.EnableMouseThumbHelper)
+                return Win32Native.CallNextHookEx(_mouseHookId, nCode, wParam, lParam);
 
             if (msg == Win32Native.WM_XBUTTONDOWN)
             {

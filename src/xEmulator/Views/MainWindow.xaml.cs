@@ -85,15 +85,16 @@ public partial class MainWindow : Window
             });
         };
 
-        // Wire hotkeys & HUD events
-        _inputHook.ToggleFullscreenHotkey += () => Dispatcher.Invoke(() => _viewport.ToggleDisplayMode(_settings.TargetMonitorIndex));
-        _inputHook.ToggleKeymapHotkey += () => Dispatcher.Invoke(ToggleKeymapOverlay);
-        _inputHook.ShowHudHotkey += () => Dispatcher.Invoke(() =>
+        // Wire hotkeys & HUD events (use BeginInvoke so low-level hooks never block)
+        _inputHook.ToggleFullscreenHotkey += () => Dispatcher.BeginInvoke(() => _viewport.ToggleDisplayMode(_settings.TargetMonitorIndex));
+        _inputHook.ToggleKeymapHotkey += () => Dispatcher.BeginInvoke(ToggleKeymapOverlay);
+        _inputHook.ShowHudHotkey += () => Dispatcher.BeginInvoke(() =>
         {
-            if (_engine.State != EngineState.Running) return;
+            if (_engine.State != EngineState.Running || !_settings.ShowFloatingHud) return;
             if (!_hud.IsVisible)
             {
                 _hud.Show();
+                _hud.PositionOnMonitor(_settings.TargetMonitorIndex);
                 _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay);
             }
             _hud.EnsureTopmost(_viewport.EmulatorHwnd, force: true);
