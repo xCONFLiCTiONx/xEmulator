@@ -1,3 +1,20 @@
+<#
+.SYNOPSIS
+    Build, deploy, and optionally run xEmulator.
+
+.DESCRIPTION
+    Compiles xEmulator (Release by default), deploys Release binaries to
+    %LOCALAPPDATA%\xPrograms\xEmulator, and optionally launches the app.
+
+.EXAMPLE
+    .\.build.ps1
+    Builds Release and deploys to %LOCALAPPDATA%\xPrograms\xEmulator.
+
+.EXAMPLE
+    .\.build.ps1 -Clean -Run
+    Cleans bin/obj, rebuilds Release, deploys to xPrograms, and launches xEmulator.
+#>
+[CmdletBinding()]
 param(
     [ValidateSet("Release", "Debug")]
     [string]$Configuration = "Release",
@@ -11,7 +28,9 @@ $ErrorActionPreference = "Stop"
 
 $root = $PSScriptRoot
 $project = Join-Path $root "src\xEmulator\xEmulator.csproj"
-$exePath = Join-Path $root "src\xEmulator\bin\$Configuration\net10.0-windows\xEmulator.exe"
+$binDir = Join-Path $root "src\xEmulator\bin\$Configuration\net10.0-windows"
+$exePath = Join-Path $binDir "xEmulator.exe"
+$iconSrc = Join-Path $root "src\xEmulator\Assets\app.ico"
 
 Write-Host "=========================================" -ForegroundColor DarkYellow
 Write-Host " xEmulator Build ($Configuration)" -ForegroundColor Yellow
@@ -22,10 +41,24 @@ if (-not (Test-Path $project)) {
     exit 1
 }
 
+# Stop any running xEmulator launcher instance so output files aren't locked (does not close running Android emulator).
+$running = Get-Process -Name "xEmulator" -ErrorAction SilentlyContinue
+if ($running) {
+    Write-Host "Stopping running xEmulator instance..." -ForegroundColor Yellow
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
+
 if ($Clean) {
     Write-Host "Cleaning previous build outputs..." -ForegroundColor Cyan
-    & dotnet clean $project -c $Configuration
+    & dotnet clean $project -c $Configuration --nologo
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    foreach ($dir in @("bin", "obj")) {
+        $p = Join-Path $root "src\xEmulator\$dir"
+        if (Test-Path -LiteralPath $p) {
+            Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 Write-Host "Building xEmulator ($Configuration)..." -ForegroundColor Cyan
@@ -35,7 +68,7 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-if (-not (Test-Path $exePath)) {
+if (-not (Test-Path -LiteralPath $exePath)) {
     Write-Error "Expected output executable not found: $exePath"
     exit 1
 }
@@ -43,7 +76,24 @@ if (-not (Test-Path $exePath)) {
 $fileInfo = Get-Item $exePath
 Write-Host "Build succeeded: $($fileInfo.FullName) ($([math]::Round($fileInfo.Length / 1KB, 1)) KB)" -ForegroundColor Green
 
+if ($Configuration -eq "Release") {
+    $deployDir = Join-Path $env:LOCALAPPDATA "xPrograms\xEmulator"
+    Write-Host "Deploying Release build to $deployDir..." -ForegroundColor Cyan
+    New-Item -ItemType Directory -Path $deployDir -Force | Out-Null
+    Copy-Item -Path "$binDir\*" -Destination $deployDir -Recurse -Force
+    if (Test-Path -LiteralPath $iconSrc) {
+        Copy-Item -LiteralPath $iconSrc -Destination (Join-Path $deployDir "icon.ico") -Force
+    }
+    $exePath = Join-Path $deployDir "xEmulator.exe"
+    if (-not (Test-Path -LiteralPath $exePath)) {
+        Write-Error "Deployment failed: expected executable not found at $exePath"
+        exit 1
+    }
+    Write-Host "Deployed: $exePath" -ForegroundColor Green
+}
+
 if ($Run) {
     Write-Host "Launching xEmulator..." -ForegroundColor Cyan
-    Start-Process -FilePath $exePath -WorkingDirectory $fileInfo.DirectoryName
+    $launchDir = Split-Path -Parent $exePath
+    Start-Process -FilePath $exePath -WorkingDirectory $launchDir
 }

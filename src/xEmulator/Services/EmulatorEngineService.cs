@@ -74,6 +74,13 @@ public sealed class EmulatorEngineService : IDisposable
         // Note: -qt-hide-window hides the Qt window initially? Actually we WANT the Qt render window visible so we can fullscreen/maximize it!
         args.Remove("-qt-hide-window");
 
+        var dnsServers = NormalizeDnsServers(settings.DnsServer);
+        if (!string.IsNullOrWhiteSpace(dnsServers))
+        {
+            args.Add("-dns-server");
+            args.Add(dnsServers);
+        }
+
         if (forceColdBoot || !settings.UseQuickBoot)
             args.Add("-no-snapshot-load");
 
@@ -478,6 +485,18 @@ public sealed class EmulatorEngineService : IDisposable
     }
 
     private void Log(string message) => LogReceived?.Invoke($"[{DateTime.Now:HH:mm:ss}] {message}");
+
+    public static string NormalizeDnsServers(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+
+        var parts = raw
+            .Split(new[] { ',', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(4);
+
+        return string.Join(",", parts);
+    }
 
     public void Dispose()
     {

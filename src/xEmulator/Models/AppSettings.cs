@@ -33,6 +33,7 @@ public sealed class AppSettings
     public string ResolutionPreset { get; set; } = "1920x1080";
     public string Orientation { get; set; } = "landscape";
     public string GpuMode { get; set; } = "host";
+    public string DnsServer { get; set; } = string.Empty;
     public bool UseQuickBoot { get; set; } = true;
     public bool SaveSnapshotOnExit { get; set; } = true;
     public bool HideSideToolbar { get; set; } = true;

@@ -252,6 +252,8 @@ public partial class MainWindow : Window
             // Settings
             SdkPathBox.Text = _settings.AndroidSdkPath;
             AvdNameBox.Text = _settings.AvdName;
+            DnsServerBox.Text = _settings.DnsServer;
+            DnsServerPlaceholder.Visibility = string.IsNullOrEmpty(DnsServerBox.Text) ? Visibility.Visible : Visibility.Collapsed;
             HideSideToolbarCheck.IsChecked = _settings.HideSideToolbar;
         }
         finally
@@ -829,11 +831,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private void DnsServerBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (DnsServerPlaceholder != null)
+            DnsServerPlaceholder.Visibility = string.IsNullOrEmpty(DnsServerBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private async void SaveGeneralSettings_Click(object sender, RoutedEventArgs e)
     {
         _settings.AndroidSdkPath = SdkPathBox.Text.Trim();
         _settings.AvdName = string.IsNullOrWhiteSpace(AvdNameBox.Text) ? "xEmulator_Gaming" : AvdNameBox.Text.Trim();
         _settings.TargetMonitorIndex = Math.Max(0, MonitorCombo.SelectedIndex);
+        _settings.DnsServer = EmulatorEngineService.NormalizeDnsServers(DnsServerBox.Text);
+        DnsServerBox.Text = _settings.DnsServer;
         _settings.HideSideToolbar = HideSideToolbarCheck.IsChecked == true;
         _settingsService.Save(_settings);
         RefreshAvdStatusUi();
