@@ -137,21 +137,14 @@ public sealed class ViewportControllerService : IDisposable
             Win32Native.SetWindowLongPtr(_mainEmulatorHwnd, Win32Native.GWL_EXSTYLE, new IntPtr(exStyle));
 
             var b = screen.Bounds;
-            // Extend slightly past monitor edges (preserving 16:9) so Windows DWM / NVIDIA OpenGL/Vulkan
-            // does NOT promote the borderless WS_POPUP window into exclusive DirectFlip fullscreen
-            // (which bypasses HWND_TOPMOST overlays). The taskbar still stays 100% hidden.
-            int targetX = b.X - 1;
-            int targetY = b.Y;
-            int targetWidth = b.Width + 2;
-            int targetHeight = b.Height + 1;
-            _target = new Win32Native.RECT { Left = targetX, Top = targetY, Right = targetX + targetWidth, Bottom = targetY + targetHeight };
+            _target = new Win32Native.RECT { Left = b.Left, Top = b.Top, Right = b.Right, Bottom = b.Bottom };
             _settledSize = null;
             _enforceUntilUtc = DateTime.UtcNow.AddSeconds(8);
 
             Win32Native.SetWindowPos(
                 _mainEmulatorHwnd,
                 Win32Native.HWND_TOP,
-                targetX, targetY, targetWidth, targetHeight,
+                b.X, b.Y, b.Width, b.Height,
                 Win32Native.SWP_FRAMECHANGED | Win32Native.SWP_SHOWWINDOW | Win32Native.SWP_NOOWNERZORDER |
                 Win32Native.SWP_ASYNCWINDOWPOS | (activate ? 0u : Win32Native.SWP_NOACTIVATE));
 

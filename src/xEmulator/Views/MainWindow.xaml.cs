@@ -182,6 +182,7 @@ public partial class MainWindow : Window
         _hudVisibilityTimer.Stop();
         _hudPostFocusTimer.Stop();
         _inputHook.Dispose();
+        _hud.DetachOwner();
         _hud.Close();
         _viewport.Dispose();
         _engine.Dispose();
@@ -411,6 +412,7 @@ public partial class MainWindow : Window
             if (state == EngineState.Stopped)
             {
                 _viewport.Reset();
+                _hud.DetachOwner();
                 if (_hud.IsVisible) _hud.Hide();
             }
         });

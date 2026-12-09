@@ -14,6 +14,7 @@ public static class Win32Native
     public const int DWMWA_TEXT_COLOR = 36;
     public const int DWMWCP_ROUNDSMALL = 3;
 
+    public const int GWLP_HWNDPARENT = -8;
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
 

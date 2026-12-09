@@ -12,6 +12,7 @@ public partial class FloatingHudWindow : Window
     private readonly DispatcherTimer _topmostTimer;
     private int _monitorIndex;
     private IntPtr _trackedEmulatorHwnd;
+    private IntPtr _attachedOwnerHwnd;
     private bool _allowTemporaryDemote;
 
     public event Action? BackRequested;
@@ -57,6 +58,7 @@ public partial class FloatingHudWindow : Window
             else
             {
                 _topmostTimer.Stop();
+                DetachOwner();
             }
         };
 
@@ -134,9 +136,21 @@ public partial class FloatingHudWindow : Window
         Top = screenTop;
     }
 
+    public void DetachOwner()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero && _attachedOwnerHwnd != IntPtr.Zero)
+        {
+            try { Win32Native.SetWindowLongPtr(hwnd, Win32Native.GWLP_HWNDPARENT, IntPtr.Zero); } catch { }
+        }
+        _attachedOwnerHwnd = IntPtr.Zero;
+        _trackedEmulatorHwnd = IntPtr.Zero;
+    }
+
     /// <summary>
-    /// Guarantees the HUD stays at the top of the Win32 HWND_TOPMOST z-order above fullscreen
-    /// emulator windows without activating it.
+    /// Guarantees the HUD stays above the fullscreen emulator window by binding the emulator as
+    /// its Win32 owner (GWLP_HWNDPARENT) — which win32k guarantees is ALWAYS rendered above the
+    /// owner even in fullscreen — and keeping HWND_TOPMOST asserted without activating the HUD.
     /// </summary>
     public void EnsureTopmost(IntPtr emulatorHwnd = default, bool force = false)
     {
@@ -146,6 +160,25 @@ public partial class FloatingHudWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || !IsVisible) return;
 
+        // Bind emulatorHwnd as the Win32 owner so Windows' fullscreen z-order band promotes
+        // the HUD together with the emulator and can never place the emulator above it.
+        if (_trackedEmulatorHwnd != IntPtr.Zero &&
+            Win32Native.IsWindow(_trackedEmulatorHwnd) &&
+            !Win32Native.IsHungAppWindow(_trackedEmulatorHwnd))
+        {
+            if (_attachedOwnerHwnd != _trackedEmulatorHwnd)
+            {
+                Win32Native.SetWindowLongPtr(hwnd, Win32Native.GWLP_HWNDPARENT, _trackedEmulatorHwnd);
+                _attachedOwnerHwnd = _trackedEmulatorHwnd;
+                force = true;
+            }
+        }
+        else if (_attachedOwnerHwnd != IntPtr.Zero)
+        {
+            Win32Native.SetWindowLongPtr(hwnd, Win32Native.GWLP_HWNDPARENT, IntPtr.Zero);
+            _attachedOwnerHwnd = IntPtr.Zero;
+        }
+
         long exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE).ToInt64();
         bool lostTopmostBit = (exStyle & Win32Native.WS_EX_TOPMOST) == 0;
         bool behindEmulator = _trackedEmulatorHwnd != IntPtr.Zero &&
@@ -154,7 +187,6 @@ public partial class FloatingHudWindow : Window
 
         if (force || lostTopmostBit || behindEmulator)
         {
-            // Force DWM to re-promote the window above borderless fullscreen / DirectFlip windows.
             _allowTemporaryDemote = true;
             try
             {
@@ -167,7 +199,6 @@ public partial class FloatingHudWindow : Window
             }
         }
 
-        // Always assert HWND_TOPMOST so the HUD remains at position 0 of the topmost band (zero flicker).
         Win32Native.SetWindowPos(hwnd, Win32Native.HWND_TOPMOST, 0, 0, 0, 0,
             Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE |
             Win32Native.SWP_SHOWWINDOW | Win32Native.SWP_NOOWNERZORDER);
