@@ -150,7 +150,8 @@ public partial class MainWindow : Window
             if (await _engine.DetectAlreadyRunningAsync(_settings.AndroidSdkPath))
             {
                 AppendLog("[ENGINE] Attached to already-running Android Emulator.");
-                UpdateHudVisibility();
+                await _viewport.AttachAndApplyModeAsync(_settings.DefaultDisplayMode, _settings.TargetMonitorIndex, _settings.HideSideToolbar, timeoutMs: 3000);
+                UpdateHudVisibility(forceTopmost: true);
             }
         }
 

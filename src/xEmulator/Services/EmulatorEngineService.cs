@@ -147,6 +147,12 @@ public sealed class EmulatorEngineService : IDisposable
             sw.Stop();
             if (ready)
             {
+                if (!string.IsNullOrWhiteSpace(dnsServers))
+                {
+                    // Disable opportunistic Private DNS (DoT) so Android doesn't bypass the custom -dns-server via IPv6 DoT.
+                    await RunAdbAsync($"-s {_currentSerial} shell settings put global private_dns_mode off", 4000);
+                }
+
                 LastBootSeconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
                 Log($"[ENGINE] Android booted and ready in {LastBootSeconds:0.0}s ({_currentSerial}).");
                 SetState(EngineState.Running, $"Ready ({LastBootSeconds:0.0}s)");
