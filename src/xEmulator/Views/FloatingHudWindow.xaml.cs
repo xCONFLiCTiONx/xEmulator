@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -8,7 +9,10 @@ namespace xEmulator.Views;
 public partial class FloatingHudWindow : Window
 {
     private readonly DispatcherTimer _collapseTimer;
+    private readonly DispatcherTimer _topmostTimer;
     private int _monitorIndex;
+    private IntPtr _trackedEmulatorHwnd;
+    private bool _allowTemporaryDemote;
 
     public event Action? BackRequested;
     public event Action? HomeRequested;
@@ -24,6 +28,7 @@ public partial class FloatingHudWindow : Window
     public FloatingHudWindow()
     {
         InitializeComponent();
+
         _collapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _collapseTimer.Tick += (_, _) =>
         {
@@ -31,15 +36,57 @@ public partial class FloatingHudWindow : Window
             Collapse();
         };
 
+        // Continuously assert HWND_TOPMOST while visible so fullscreen DWM / DirectFlip
+        // transitions or clicks inside the emulator can never bury the overlay.
+        _topmostTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _topmostTimer.Tick += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                EnsureTopmost(_trackedEmulatorHwnd, force: false);
+            }
+        };
+
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                _topmostTimer.Start();
+                EnsureTopmost(_trackedEmulatorHwnd, force: true);
+            }
+            else
+            {
+                _topmostTimer.Stop();
+            }
+        };
+
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             var exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE).ToInt64();
-            exStyle |= Win32Native.WS_EX_NOACTIVATE | Win32Native.WS_EX_TOOLWINDOW;
+            exStyle |= Win32Native.WS_EX_NOACTIVATE | Win32Native.WS_EX_TOOLWINDOW | Win32Native.WS_EX_TOPMOST;
             Win32Native.SetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE, new IntPtr(exStyle));
+
+            HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+
             Win32Native.SetWindowPos(hwnd, Win32Native.HWND_TOPMOST, 0, 0, 0, 0,
-                Win32Native.SWP_FRAMECHANGED | Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE);
+                Win32Native.SWP_FRAMECHANGED | Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE |
+                Win32Native.SWP_NOACTIVATE | Win32Native.SWP_SHOWWINDOW | Win32Native.SWP_NOOWNERZORDER);
         };
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Win32Native.WM_WINDOWPOSCHANGING && lParam != IntPtr.Zero && !_allowTemporaryDemote)
+        {
+            var wp = Marshal.PtrToStructure<Win32Native.WINDOWPOS>(lParam);
+            if ((wp.flags & Win32Native.SWP_NOZORDER) == 0 && wp.hwndInsertAfter != Win32Native.HWND_TOPMOST)
+            {
+                wp.hwndInsertAfter = Win32Native.HWND_TOPMOST;
+                Marshal.StructureToPtr(wp, lParam, fDeleteOld: false);
+            }
+        }
+        return IntPtr.Zero;
     }
 
     public void PositionOnMonitor(int monitorIndex)
@@ -50,42 +97,80 @@ public partial class FloatingHudWindow : Window
             ? screens[monitorIndex]
             : System.Windows.Forms.Screen.PrimaryScreen ?? screens[0];
 
-        // Convert physical pixels to WPF DIPs (GetDpi works even before the HWND exists, unlike PresentationSource)
+        UpdateLayout();
+
         var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        double dipWidth = ActualWidth > 1 ? ActualWidth : DesiredSize.Width;
+        if (dipWidth <= 1) dipWidth = 136;
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            int physWidth = (int)Math.Round(dipWidth * dpi.DpiScaleX);
+            if (Win32Native.GetWindowRect(hwnd, out var rect) && rect.Width > 1)
+                physWidth = rect.Width;
+
+            int physX = screen.Bounds.Left + (screen.Bounds.Width - physWidth) / 2;
+            int physY = screen.Bounds.Top;
+
+            Win32Native.SetWindowPos(
+                hwnd,
+                Win32Native.HWND_TOPMOST,
+                physX,
+                physY,
+                0,
+                0,
+                Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_NOOWNERZORDER);
+            return;
+        }
+
         double dpiX = 1.0 / dpi.DpiScaleX;
         double dpiY = 1.0 / dpi.DpiScaleY;
-
-        UpdateLayout();
-        double width = ActualWidth > 1 ? ActualWidth : DesiredSize.Width;
-        if (width <= 1) width = 112;
-
         double screenLeft = screen.Bounds.Left * dpiX;
         double screenTop = screen.Bounds.Top * dpiY;
         double screenWidth = screen.Bounds.Width * dpiX;
 
-        Left = screenLeft + (screenWidth - width) / 2.0;
+        Left = screenLeft + (screenWidth - dipWidth) / 2.0;
         Top = screenTop;
     }
 
     /// <summary>
-    /// Guarantees the HUD sits above <paramref name="emulatorHwnd"/> in the topmost z-order without
-    /// activating it. When Windows promotes a borderless fullscreen emulator window above existing
-    /// HWND_TOPMOST windows, a plain SetWindowPos(HWND_TOPMOST) is often ignored because the window
-    /// already carries WS_EX_TOPMOST — toggling NOTOPMOST -> TOPMOST forces DWM to re-promote it.
-    /// Only flips when actually behind the emulator (or when <paramref name="force"/> is true) so there is no flicker.
+    /// Guarantees the HUD stays at the top of the Win32 HWND_TOPMOST z-order above fullscreen
+    /// emulator windows without activating it.
     /// </summary>
     public void EnsureTopmost(IntPtr emulatorHwnd = default, bool force = false)
     {
+        if (emulatorHwnd != IntPtr.Zero)
+            _trackedEmulatorHwnd = emulatorHwnd;
+
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || !IsVisible) return;
 
-        bool behind = force || (emulatorHwnd != IntPtr.Zero && !Win32Native.IsWindowAbove(hwnd, emulatorHwnd));
-        if (!behind) return;
+        long exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE).ToInt64();
+        bool lostTopmostBit = (exStyle & Win32Native.WS_EX_TOPMOST) == 0;
+        bool behindEmulator = _trackedEmulatorHwnd != IntPtr.Zero &&
+                              Win32Native.IsWindow(_trackedEmulatorHwnd) &&
+                              !Win32Native.IsWindowAbove(hwnd, _trackedEmulatorHwnd);
 
-        Win32Native.SetWindowPos(hwnd, Win32Native.HWND_NOTOPMOST, 0, 0, 0, 0,
-            Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE);
+        if (force || lostTopmostBit || behindEmulator)
+        {
+            // Force DWM to re-promote the window above borderless fullscreen / DirectFlip windows.
+            _allowTemporaryDemote = true;
+            try
+            {
+                Win32Native.SetWindowPos(hwnd, Win32Native.HWND_NOTOPMOST, 0, 0, 0, 0,
+                    Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_NOOWNERZORDER);
+            }
+            finally
+            {
+                _allowTemporaryDemote = false;
+            }
+        }
+
+        // Always assert HWND_TOPMOST so the HUD remains at position 0 of the topmost band (zero flicker).
         Win32Native.SetWindowPos(hwnd, Win32Native.HWND_TOPMOST, 0, 0, 0, 0,
-            Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_SHOWWINDOW);
+            Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE |
+            Win32Native.SWP_SHOWWINDOW | Win32Native.SWP_NOOWNERZORDER);
     }
 
     public void UpdateBadges(bool isTrueFullscreen, bool keymapEnabled)
@@ -115,6 +200,7 @@ public partial class FloatingHudWindow : Window
         CollapsedHandle.Visibility = Visibility.Collapsed;
         ExpandedBar.Visibility = Visibility.Visible;
         PositionOnMonitor(_monitorIndex);
+        EnsureTopmost(_trackedEmulatorHwnd, force: false);
     }
 
     private void Collapse()
@@ -122,6 +208,7 @@ public partial class FloatingHudWindow : Window
         ExpandedBar.Visibility = Visibility.Collapsed;
         CollapsedHandle.Visibility = Visibility.Visible;
         PositionOnMonitor(_monitorIndex);
+        EnsureTopmost(_trackedEmulatorHwnd, force: false);
     }
 
     private void Window_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)

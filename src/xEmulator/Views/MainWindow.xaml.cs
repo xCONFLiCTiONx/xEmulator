@@ -59,16 +59,16 @@ public partial class MainWindow : Window
         _engine.StateChanged += Engine_StateChanged;
         _engine.LogReceived += Engine_LogReceived;
         _viewport.Log += AppendLog;
-        // React instantly to focus changes, plus a 120ms follow-up after DWM finishes fullscreen band promotion
-        _hudPostFocusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        // React instantly to focus changes, plus a 150ms follow-up after DWM finishes fullscreen band promotion
+        _hudPostFocusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _hudPostFocusTimer.Tick += (_, _) =>
         {
             _hudPostFocusTimer.Stop();
-            UpdateHudVisibility();
+            UpdateHudVisibility(forceTopmost: true);
         };
         _viewport.ForegroundChanged += () =>
         {
-            Dispatcher.BeginInvoke(UpdateHudVisibility);
+            Dispatcher.BeginInvoke(() => UpdateHudVisibility(forceTopmost: true));
             _hudPostFocusTimer.Stop();
             _hudPostFocusTimer.Start();
         };
@@ -76,8 +76,12 @@ public partial class MainWindow : Window
         {
             Dispatcher.Invoke(() =>
             {
+                _hud.PositionOnMonitor(_settings.TargetMonitorIndex);
                 _hud.UpdateBadges(isFs, _settings.EnableKeymapOverlay);
                 UpdateModeButtonsVisual(isFs ? DisplayModePreference.TrueFullscreen : DisplayModePreference.MaximizedWindow);
+                UpdateHudVisibility(forceTopmost: true);
+                _hudPostFocusTimer.Stop();
+                _hudPostFocusTimer.Start();
             });
         };
 
@@ -427,7 +431,7 @@ public partial class MainWindow : Window
     private void SetFooter(string text)
         => Dispatcher.BeginInvoke(() => FooterStatusText.Text = text);
 
-    private void UpdateHudVisibility()
+    private void UpdateHudVisibility(bool forceTopmost = false)
     {
         if (!_settings.ShowFloatingHud || _engine.State != EngineState.Running)
         {
@@ -435,23 +439,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        bool focused = _viewport.IsEmulatorFocused() || _hud.IsMouseOver;
-        if (focused)
+        // Always keep the HUD visible and topmost whenever the engine is running.
+        bool justShown = false;
+        if (!_hud.IsVisible)
         {
-            bool justShown = false;
-            if (!_hud.IsVisible)
-            {
-                _hud.Show();
-                _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay); // also positions it
-                justShown = true;
-            }
-            // Guarantee the HUD sits above the fullscreen emulator window in the Win32 z-order.
-            _hud.EnsureTopmost(_viewport.EmulatorHwnd, force: justShown);
+            _hud.Show();
+            _hud.PositionOnMonitor(_settings.TargetMonitorIndex);
+            _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay);
+            justShown = true;
         }
-        else if (_hud.IsVisible)
-        {
-            _hud.Hide();
-        }
+
+        _hud.EnsureTopmost(_viewport.EmulatorHwnd, force: justShown || forceTopmost);
     }
 
     private void ToggleKeymapOverlay()

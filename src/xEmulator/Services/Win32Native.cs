@@ -28,6 +28,7 @@ public static class Win32Native
     public const long WS_OVERLAPPEDWINDOW = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
 
     public const long WS_EX_DLGMODALFRAME = 0x00000001L;
+    public const long WS_EX_TOPMOST = 0x00000008L;
     public const long WS_EX_WINDOWEDGE = 0x00000100L;
     public const long WS_EX_CLIENTEDGE = 0x00000200L;
     public const long WS_EX_STATICEDGE = 0x00020000L;
@@ -44,6 +45,7 @@ public static class Win32Native
     public const uint SWP_ASYNCWINDOWPOS = 0x4000;
 
     public const uint WM_GETTEXT = 0x000D;
+    public const int WM_WINDOWPOSCHANGING = 0x0046;
     public const uint SMTO_BLOCK = 0x0001;
     public const uint SMTO_ABORTIFHUNG = 0x0002;
 
@@ -87,6 +89,18 @@ public static class Win32Native
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WINDOWPOS
+    {
+        public IntPtr hwnd;
+        public IntPtr hwndInsertAfter;
+        public int x;
+        public int y;
+        public int cx;
+        public int cy;
+        public uint flags;
     }
 
     [StructLayout(LayoutKind.Sequential)]

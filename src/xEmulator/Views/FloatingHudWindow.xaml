@@ -15,15 +15,15 @@
     <Grid HorizontalAlignment="Center" VerticalAlignment="Top">
         <!-- Collapsed subtle top-edge pill handle -->
         <Border x:Name="CollapsedHandle"
-                Width="112" Height="7"
-                Background="#DD1A1A1E"
-                BorderBrush="#CCF38020"
+                Width="136" Height="11"
+                Background="#EE1A1A1E"
+                BorderBrush="#EEF38020"
                 BorderThickness="1,0,1,1"
-                CornerRadius="0,0,7,7"
+                CornerRadius="0,0,8,8"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Top"
                 Cursor="Hand">
-            <Border Width="38" Height="2.5" CornerRadius="1.5" Background="#F38020" VerticalAlignment="Center" HorizontalAlignment="Center" />
+            <Border Width="46" Height="3" CornerRadius="1.5" Background="#F38020" VerticalAlignment="Center" HorizontalAlignment="Center" />
         </Border>
 
         <!-- Expanded gaming control bar -->
