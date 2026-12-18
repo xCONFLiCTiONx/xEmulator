@@ -2,6 +2,8 @@
 
 Fast, ad-free Windows Android game launcher built on the official Android Emulator (WHPX + Vulkan/OpenGL hardware GPU acceleration), designed for playing Android games on PC in **True Borderless Fullscreen** or **Maximized Window**.
 
+> **Fresh PC setup:** Follow the [xEmulator Setup Guide](Guide.md) to install virtualization support, Android Studio/SDK, create an AVD, clone, build, and configure the launcher.
+
 ## Highlights
 
 - **True Fullscreen & Maximized Window (`F11`)**: Switch seamlessly between zero-chrome borderless fullscreen (16:9 1080p landscape, no black bars, hidden side toolbar) and a dark-themed maximized window anytime.
