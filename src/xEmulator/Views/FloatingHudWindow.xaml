@@ -54,8 +54,9 @@
 
                 <Border Width="1" Height="18" Background="#2C2C33" Margin="6,0" />
 
-                <Button Content="Vol -" Click="VolDown_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" />
-                <Button Content="Vol +" Click="VolUp_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" />
+                <Button Content="Vol -" Click="VolDown_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" ToolTip="Volume Down" />
+                <Button Content="Vol +" Click="VolUp_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" ToolTip="Volume Up" />
+                <Button x:Name="MuteBtn" Content="Mute" Click="Mute_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" ToolTip="Toggle Mute / Unmute" />
                 <Button Content="Shot" Click="Screenshot_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" ToolTip="Save Screenshot" />
                 <Button Content="Save" Click="SaveSnapshot_Click" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="12" Margin="2,0" ToolTip="Quick Save Snapshot" />
 

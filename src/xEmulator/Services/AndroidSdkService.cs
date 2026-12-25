@@ -223,7 +223,8 @@ public sealed class AndroidSdkService
             configLines["hw.keyboard"] = "yes";
             configLines["hw.mainKeys"] = "no";
             configLines["hw.dPad"] = "yes";
-            configLines["hw.audioInput"] = "yes";
+            configLines["hw.audioOutput"] = settings.EnableAudio ? "yes" : "no";
+            configLines["hw.audioInput"] = (settings.EnableAudio && settings.AllowHostMicrophone) ? "yes" : "no";
             configLines["hw.battery"] = "yes";
             configLines["hw.accelerometer"] = "yes";
             configLines["hw.gyroscope"] = "yes";

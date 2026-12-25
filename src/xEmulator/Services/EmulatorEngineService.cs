@@ -27,9 +27,11 @@ public sealed class EmulatorEngineService : IDisposable
     public double LastBootSeconds { get; private set; }
     public int ScreenWidth => _screenWidth;
     public int ScreenHeight => _screenHeight;
+    public bool IsMuted { get; private set; }
 
     public event Action<EngineState, string>? StateChanged;
     public event Action<string>? LogReceived;
+    public event Action<bool>? MuteStateChanged;
 
     public EmulatorEngineService(AndroidSdkService sdkService)
     {
@@ -89,6 +91,24 @@ public sealed class EmulatorEngineService : IDisposable
 
         if (wipeData)
             args.Add("-wipe-data");
+
+        // Audio & Sound configuration
+        var audioBackend = (settings.AudioBackend ?? "auto").Trim();
+        if (!settings.EnableAudio || audioBackend.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            args.Add("-no-audio");
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(audioBackend) && !audioBackend.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                args.Add("-audio");
+                args.Add(audioBackend);
+            }
+
+            if (settings.AllowHostMicrophone)
+                args.Add("-allow-host-audio");
+        }
 
         var emuExe = _sdkService.GetEmulatorExe(settings.AndroidSdkPath);
         var argString = string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
@@ -151,6 +171,17 @@ public sealed class EmulatorEngineService : IDisposable
                 {
                     // Disable opportunistic Private DNS (DoT) so Android doesn't bypass the custom -dns-server via IPv6 DoT.
                     await RunAdbAsync($"-s {_currentSerial} shell settings put global private_dns_mode off", 4000);
+                }
+
+                if (settings.EnableAudio)
+                {
+                    var targetVol = settings.StartMuted ? 0 : Math.Clamp(settings.DefaultMediaVolume, 0, 100);
+                    await SetMediaVolumePercentAsync(targetVol);
+                    SetMutedState(settings.StartMuted || targetVol == 0);
+                }
+                else
+                {
+                    SetMutedState(true);
                 }
 
                 LastBootSeconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
@@ -288,9 +319,60 @@ public sealed class EmulatorEngineService : IDisposable
     public Task SendBackAsync() => SendKeyEventAsync(4);
     public Task SendHomeAsync() => SendKeyEventAsync(3);
     public Task SendRecentsAsync() => SendKeyEventAsync(187);
-    public Task SendVolumeUpAsync() => SendKeyEventAsync(24);
+    public Task SendVolumeUpAsync()
+    {
+        if (IsMuted) SetMutedState(false);
+        return SendKeyEventAsync(24);
+    }
+
     public Task SendVolumeDownAsync() => SendKeyEventAsync(25);
+
     public Task SendVolumeMuteAsync() => SendKeyEventAsync(164);
+
+    public async Task ToggleMuteAsync(int restoreVolumePercent = 80)
+    {
+        if (State != EngineState.Running) return;
+        if (IsMuted)
+        {
+            var vol = Math.Clamp(restoreVolumePercent > 0 ? restoreVolumePercent : 80, 1, 100);
+            await SetMediaVolumePercentAsync(vol);
+            SetMutedState(false);
+            Log($"[AUDIO] Unmuted (volume {vol}%).");
+        }
+        else
+        {
+            await SetMediaVolumePercentAsync(0);
+            SetMutedState(true);
+            Log("[AUDIO] Muted.");
+        }
+    }
+
+    public async Task<bool> SetMediaVolumePercentAsync(int percent)
+    {
+        if (State != EngineState.Running && string.IsNullOrWhiteSpace(_currentSerial)) return false;
+        int clamped = Math.Clamp(percent, 0, 100);
+        // Android media stream (STREAM_MUSIC = 3) typically uses 0..15 steps
+        int level = (int)Math.Round(clamped / 100.0 * 15.0);
+        var (code, output) = await RunAdbAsync($"-s {_currentSerial} shell cmd media_session volume --stream 3 --set {level}", 4000);
+        if (code != 0)
+        {
+            (code, output) = await RunAdbAsync($"-s {_currentSerial} shell media volume --stream 3 --set {level}", 4000);
+        }
+        if (code == 0)
+        {
+            SetMutedState(clamped == 0);
+            return true;
+        }
+        Log($"[AUDIO] Failed to set volume: {output}");
+        return false;
+    }
+
+    private void SetMutedState(bool muted)
+    {
+        if (IsMuted == muted) return;
+        IsMuted = muted;
+        MuteStateChanged?.Invoke(muted);
+    }
 
     public Task SendNormalizedTapAsync(double normX, double normY)
     {

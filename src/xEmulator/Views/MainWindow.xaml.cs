@@ -58,6 +58,18 @@ public partial class MainWindow : Window
 
         _engine.StateChanged += Engine_StateChanged;
         _engine.LogReceived += Engine_LogReceived;
+        _engine.MuteStateChanged += isMuted =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                _hud.UpdateMuteBadge(isMuted);
+                if (ToggleMuteBtn != null)
+                {
+                    ToggleMuteBtn.Content = isMuted ? "Unmute Sound" : "Mute Sound";
+                    ToggleMuteBtn.Style = (Style)FindResource(isMuted ? "AccentTintedButton" : "DarkButton");
+                }
+            });
+        };
         _viewport.Log += AppendLog;
         // React instantly to focus changes, plus a 150ms follow-up after DWM finishes fullscreen band promotion
         _hudPostFocusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -108,6 +120,7 @@ public partial class MainWindow : Window
         _hud.ToggleKeymapRequested += ToggleKeymapOverlay;
         _hud.VolDownRequested += () => _ = _engine.SendVolumeDownAsync();
         _hud.VolUpRequested += () => _ = _engine.SendVolumeUpAsync();
+        _hud.MuteRequested += () => _ = _engine.ToggleMuteAsync(_settings.DefaultMediaVolume);
         _hud.ScreenshotRequested += async () =>
         {
             var (ok, res) = await _engine.CaptureScreenshotAsync();
@@ -255,6 +268,14 @@ public partial class MainWindow : Window
             QuickBootCheck.IsChecked = _settings.UseQuickBoot;
             SaveOnExitCheck.IsChecked = _settings.SaveSnapshotOnExit;
             UpdatePerfLabels();
+
+            // Audio & Sound
+            EnableAudioCheck.IsChecked = _settings.EnableAudio;
+            AllowHostMicCheck.IsChecked = _settings.AllowHostMicrophone;
+            StartMutedCheck.IsChecked = _settings.StartMuted;
+            SelectComboByContent(AudioBackendCombo, _settings.AudioBackend);
+            VolumeSlider.Value = Math.Clamp(_settings.DefaultMediaVolume, 0, 100);
+            UpdateVolumeLabel();
 
             // Settings
             SdkPathBox.Text = _settings.AndroidSdkPath;
@@ -730,6 +751,63 @@ public partial class MainWindow : Window
         if (CpuCoresLabel != null) CpuCoresLabel.Text = $"CPU Cores: {(int)CpuCoresSlider.Value}";
         if (RamLabel != null) RamLabel.Text = $"RAM Allocation: {(int)RamSlider.Value} MB";
         if (DiskLabel != null) DiskLabel.Text = $"Game Storage Partition: {(int)DiskSlider.Value} GB";
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_isLoadingUi) UpdateVolumeLabel();
+    }
+
+    private void UpdateVolumeLabel()
+    {
+        if (VolumeLabel != null) VolumeLabel.Text = $"Game Media Volume: {(int)VolumeSlider.Value}%";
+    }
+
+    private async void SaveAudioSettings_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.EnableAudio = EnableAudioCheck.IsChecked == true;
+        _settings.AllowHostMicrophone = AllowHostMicCheck.IsChecked == true;
+        _settings.StartMuted = StartMutedCheck.IsChecked == true;
+        _settings.AudioBackend = GetComboContent(AudioBackendCombo, "auto");
+        _settings.DefaultMediaVolume = (int)VolumeSlider.Value;
+        _settingsService.Save(_settings);
+
+        if (_sdkService.AvdExists(_settings.AvdName))
+        {
+            var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings);
+            AppendLog($"[AUDIO] {msg}");
+        }
+
+        if (_engine.State == EngineState.Running && _settings.EnableAudio)
+        {
+            await _engine.SetMediaVolumePercentAsync(_settings.StartMuted ? 0 : _settings.DefaultMediaVolume);
+        }
+
+        SetFooter("Audio & sound settings saved (backend/enable changes take effect on next engine start).");
+    }
+
+    private async void ApplyVolumeNow_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.DefaultMediaVolume = (int)VolumeSlider.Value;
+        _settingsService.Save(_settings);
+        if (_engine.State != EngineState.Running)
+        {
+            SetFooter($"Default game volume saved ({_settings.DefaultMediaVolume}%). Start engine to apply.");
+            return;
+        }
+        var ok = await _engine.SetMediaVolumePercentAsync(_settings.DefaultMediaVolume);
+        SetFooter(ok ? $"Applied Android media volume: {_settings.DefaultMediaVolume}%" : "Failed to apply media volume.");
+    }
+
+    private async void ToggleMute_Click(object sender, RoutedEventArgs e)
+    {
+        if (_engine.State != EngineState.Running)
+        {
+            SetFooter("Start the engine before muting/unmuting.");
+            return;
+        }
+        await _engine.ToggleMuteAsync(_settings.DefaultMediaVolume);
+        SetFooter(_engine.IsMuted ? "Emulator sound muted." : $"Emulator sound unmuted ({_settings.DefaultMediaVolume}%).");
     }
 
     private async void ApplyNvidiaPin_Click(object sender, RoutedEventArgs e)

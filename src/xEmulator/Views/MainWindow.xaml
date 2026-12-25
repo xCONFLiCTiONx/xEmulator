@@ -549,6 +549,46 @@
                             </WrapPanel>
                         </StackPanel>
                     </Border>
+
+                    <!-- Audio & Sound Card -->
+                    <Border Style="{StaticResource BentoCard}" Margin="0,16,0,0">
+                        <StackPanel>
+                            <TextBlock Text="AUDIO &amp; SOUND" Style="{StaticResource SectionHeader}" Margin="0,0,0,12" />
+
+                            <CheckBox x:Name="EnableAudioCheck" Content="Enable emulator audio output (speakers / headphones)" Margin="0,0,0,10" />
+                            <CheckBox x:Name="AllowHostMicCheck" Content="Allow host microphone input (-allow-host-audio)" Margin="0,0,0,10" />
+                            <CheckBox x:Name="StartMutedCheck" Content="Start emulator muted" Margin="0,0,0,14" />
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Windows Audio Backend" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="AudioBackendCombo" ToolTip="Leave on 'auto' unless you experience crackling or silent output; try 'winaudio' or 'dsound' if needed.">
+                                        <ComboBoxItem Content="auto" />
+                                        <ComboBoxItem Content="winaudio" />
+                                        <ComboBoxItem Content="dsound" />
+                                        <ComboBoxItem Content="winwave" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock x:Name="VolumeLabel" Text="Game Media Volume: 80%" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
+                                    <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="80" ValueChanged="VolumeSlider_ValueChanged" />
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Content="Save Audio Settings" Click="SaveAudioSettings_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" />
+                                <Button x:Name="ApplyVolumeNowBtn" Content="Apply Volume Now" Click="ApplyVolumeNow_Click" Style="{StaticResource AccentTintedButton}" Margin="0,0,8,6" ToolTip="Apply the selected media volume immediately to the running emulator" />
+                                <Button x:Name="ToggleMuteBtn" Content="Mute Sound" Click="ToggleMute_Click" Style="{StaticResource DarkButton}" Margin="0,0,8,6" ToolTip="Mute or unmute the running emulator" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
 

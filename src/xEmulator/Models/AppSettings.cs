@@ -39,6 +39,13 @@ public sealed class AppSettings
     public bool HideSideToolbar { get; set; } = true;
     public bool ShowFloatingHud { get; set; } = true;
 
+    // Audio & Sound
+    public bool EnableAudio { get; set; } = true;
+    public string AudioBackend { get; set; } = "auto";
+    public bool AllowHostMicrophone { get; set; } = false;
+    public int DefaultMediaVolume { get; set; } = 80;
+    public bool StartMuted { get; set; } = false;
+
     // Mouse-as-Thumbs ergonomics
     public bool EnableMouseThumbHelper { get; set; } = true;
     public bool MouseXButton1AsBack { get; set; } = true;

@@ -22,6 +22,7 @@ public partial class FloatingHudWindow : Window
     public event Action? ToggleKeymapRequested;
     public event Action? VolDownRequested;
     public event Action? VolUpRequested;
+    public event Action? MuteRequested;
     public event Action? ScreenshotRequested;
     public event Action? SaveSnapshotRequested;
     public event Action? ShowLauncherRequested;
@@ -215,6 +216,16 @@ public partial class FloatingHudWindow : Window
         });
     }
 
+    public void UpdateMuteBadge(bool isMuted)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            MuteBtn.Content = isMuted ? "Muted" : "Mute";
+            MuteBtn.Style = (Style)FindResource(isMuted ? "AccentTintedButton" : "DarkButton");
+            PositionOnMonitor(_monitorIndex);
+        });
+    }
+
     public void ExpandTemporarily()
     {
         Dispatcher.Invoke(() =>
@@ -261,6 +272,7 @@ public partial class FloatingHudWindow : Window
     private void ToggleKeymap_Click(object sender, RoutedEventArgs e) => ToggleKeymapRequested?.Invoke();
     private void VolDown_Click(object sender, RoutedEventArgs e) => VolDownRequested?.Invoke();
     private void VolUp_Click(object sender, RoutedEventArgs e) => VolUpRequested?.Invoke();
+    private void Mute_Click(object sender, RoutedEventArgs e) => MuteRequested?.Invoke();
     private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotRequested?.Invoke();
     private void SaveSnapshot_Click(object sender, RoutedEventArgs e) => SaveSnapshotRequested?.Invoke();
     private void ShowLauncher_Click(object sender, RoutedEventArgs e) => ShowLauncherRequested?.Invoke();
