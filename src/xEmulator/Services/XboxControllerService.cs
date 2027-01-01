@@ -43,6 +43,7 @@ public sealed class XboxControllerService : IDisposable
     private const ushort XINPUT_RIGHT_THUMB = 0x0080;
     private const ushort XINPUT_LB = 0x0100;
     private const ushort XINPUT_RB = 0x0200;
+    private const ushort XINPUT_GUIDE = 0x0400;
     private const ushort XINPUT_A = 0x1000;
     private const ushort XINPUT_B = 0x2000;
     private const ushort XINPUT_X = 0x4000;
@@ -78,6 +79,7 @@ public sealed class XboxControllerService : IDisposable
         (XINPUT_RB, 311),
         (XINPUT_BACK, 314),
         (XINPUT_START, 315),
+        (XINPUT_GUIDE, 316),
         (XINPUT_LEFT_THUMB, 317),
         (XINPUT_RIGHT_THUMB, 318),
     };
@@ -108,6 +110,9 @@ public sealed class XboxControllerService : IDisposable
         public ushort wRightMotorSpeed;
     }
 
+    [DllImport("xinput1_4.dll", EntryPoint = "#100")]
+    private static extern uint XInput14GetStateEx(uint dwUserIndex, out XInputState pState);
+
     [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
     private static extern uint XInput14GetState(uint dwUserIndex, out XInputState pState);
 
@@ -121,6 +126,7 @@ public sealed class XboxControllerService : IDisposable
     private static extern uint XInput91SetState(uint dwUserIndex, ref XInputVibration pVibration);
 
     private static bool _useFallbackXInput;
+    private static bool _useStandardXInput14;
 
     public XboxControllerService(
         ViewportControllerService viewport,
@@ -428,7 +434,14 @@ public sealed class XboxControllerService : IDisposable
         try
         {
             if (!_useFallbackXInput)
+            {
+                if (!_useStandardXInput14)
+                {
+                    try { return XInput14GetStateEx(slot, out state) == 0; }
+                    catch (EntryPointNotFoundException) { _useStandardXInput14 = true; }
+                }
                 return XInput14GetState(slot, out state) == 0;
+            }
             return XInput91GetState(slot, out state) == 0;
         }
         catch (DllNotFoundException)
