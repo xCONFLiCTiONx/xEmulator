@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     private readonly SettingsService _settingsService = new();
     private readonly HardwareService _hardwareService = new();
     private readonly AndroidSdkService _sdkService = new();
+    private readonly SdkSetupService _setupService;
     private readonly EmulatorEngineService _engine;
     private readonly GameLibraryService _libraryService;
     private readonly ViewportControllerService _viewport = new();
@@ -24,6 +25,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _hudPostFocusTimer;
 
     private AppSettings _settings = new();
+    private HardwareInfo _lastHw = new();
+    private SdkSetupStatus? _lastSetupStatus;
+    private CancellationTokenSource? _setupCts;
+    private bool _isSetupRunning;
     private List<GameEntry> _allGames = new();
     private readonly ObservableCollection<GameEntry> _filteredGames = new();
     private bool _isLoadingUi;
@@ -32,6 +37,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _setupService = new SdkSetupService(_sdkService, _hardwareService);
         _engine = new EmulatorEngineService(_sdkService);
         _libraryService = new GameLibraryService(_engine);
         _inputHook = new MouseThumbHookService(_viewport, _engine, () => _settings);
@@ -175,9 +181,23 @@ public partial class MainWindow : Window
 
         await RefreshHardwareAsync();
 
+        // Update local SDK setup status immediately
+        _lastSetupStatus = _setupService.InspectLocal(_settings, _lastHw.WhpxReady);
+        RenderSetupStatusUi(_lastSetupStatus);
+
+        if (_lastSetupStatus.MissingRequiredComponents && _settings.AutoSetupOnStartup)
+        {
+            AppendLog("[SETUP] Missing Android SDK components detected — starting automatic out-of-the-box setup...");
+            _ = RunSdkSetupAsync(missingOnly: true, includeSystemImage: true, silentIfUpToDate: true);
+        }
+        else
+        {
+            _ = CheckSdkUpdatesSilentlyAsync();
+        }
+
         if (_sdkService.IsSdkValid(_settings.AndroidSdkPath))
         {
-            if (await _engine.DetectAlreadyRunningAsync(_settings.AndroidSdkPath))
+            if (await _engine.DetectAlreadyRunningAsync(_settings.AndroidSdkPath, _settings.ProcessPriority))
             {
                 AppendLog("[ENGINE] Attached to already-running Android Emulator.");
                 await _viewport.AttachAndApplyModeAsync(_settings.DefaultDisplayMode, _settings.TargetMonitorIndex, _settings.HideSideToolbar, timeoutMs: 3000);
@@ -204,10 +224,23 @@ public partial class MainWindow : Window
         CreateUpdateAvdBtn.Content = exists ? "Update Gaming AVD" : "Create Gaming AVD";
         DeleteAvdBtn.Visibility = exists ? Visibility.Visible : Visibility.Collapsed;
         OpenAvdFolderBtn.IsEnabled = exists;
+
+        var avdSysImg = exists ? _sdkService.GetAvdSystemImagePath(_settings.AvdName) : null;
+        if (!string.IsNullOrWhiteSpace(avdSysImg) && avdSysImg.Contains("ps16k", StringComparison.OrdinalIgnoreCase))
+        {
+            AvdImageNoteText.Text = $"Note: This AVD currently uses a 16KB page-size image ({avdSysImg.TrimEnd('\\', '/')}). Standard 4KB Play Store images offer broader game compatibility.";
+            AvdImageNoteText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            AvdImageNoteText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _setupCts?.Cancel();
+        _setupCts?.Dispose();
         SaveWindowPlacement();
         _hudVisibilityTimer.Stop();
         _hudPostFocusTimer.Stop();
@@ -283,25 +316,37 @@ public partial class MainWindow : Window
             RefreshBindingsList();
 
             // Engine & GPU
+            SelectComboByContent(PerfProfileCombo, _settings.PerformanceProfile.ToString());
+            SelectComboByContent(VsyncRateCombo, _settings.VsyncRate);
+            SelectComboByContent(ProcessPriorityCombo, _settings.ProcessPriority);
             SelectComboByContent(ResolutionCombo, _settings.ResolutionPreset);
             SelectComboByContent(OrientationCombo, _settings.Orientation);
             SelectComboByContent(GpuModeCombo, _settings.GpuMode);
-            CpuCoresSlider.Value = Math.Clamp(_settings.CpuCores, 2, 8);
-            RamSlider.Value = Math.Clamp(_settings.RamMb, 2048, 8192);
-            DiskSlider.Value = Math.Clamp(_settings.DiskGb, 16, 64);
+            CpuCoresSlider.Value = Math.Clamp(_settings.CpuCores, 2, 12);
+            RamSlider.Value = Math.Clamp(_settings.RamMb, 2048, 12288);
+            DiskSlider.Value = Math.Clamp(_settings.DiskGb, 16, 128);
+            HighSpeedGlCheck.IsChecked = _settings.HighSpeedGlPipeline;
+            CudaDecodeCheck.IsChecked = _settings.EnableCudaVideoDecoder;
+            Vulkan14Check.IsChecked = _settings.EnableVulkan14;
+            DisableAnimCheck.IsChecked = _settings.DisableAndroidAnimations;
+            FixedPerfModeCheck.IsChecked = _settings.EnableFixedPerformanceMode;
             QuickBootCheck.IsChecked = _settings.UseQuickBoot;
             SaveOnExitCheck.IsChecked = _settings.SaveSnapshotOnExit;
             UpdatePerfLabels();
 
             // Audio & Sound
             EnableAudioCheck.IsChecked = _settings.EnableAudio;
+            LegacyHdaAudioCheck.IsChecked = _settings.UseLegacyHdaAudio;
+            DisableUiSoundsCheck.IsChecked = _settings.DisableAndroidUiSounds;
             AllowHostMicCheck.IsChecked = _settings.AllowHostMicrophone;
             StartMutedCheck.IsChecked = _settings.StartMuted;
             SelectComboByContent(AudioBackendCombo, _settings.AudioBackend);
             VolumeSlider.Value = Math.Clamp(_settings.DefaultMediaVolume, 0, 100);
             UpdateVolumeLabel();
 
-            // Settings
+            // Settings & Auto-Setup
+            AutoSetupOnStartupCheck.IsChecked = _settings.AutoSetupOnStartup;
+            PreferStandard4KbCheck.IsChecked = _settings.PreferStandard4KbImage;
             SdkPathBox.Text = _settings.AndroidSdkPath;
             AvdNameBox.Text = _settings.AvdName;
             DnsServerBox.Text = _settings.DnsServer;
@@ -324,7 +369,22 @@ public partial class MainWindow : Window
 
     private async Task RefreshHardwareAsync()
     {
-        var hw = await _hardwareService.DetectAsync(_settings.AndroidSdkPath);
+        var hw = await _hardwareService.DetectAsync(_settings.AndroidSdkPath, _settings.TargetMonitorIndex);
+        _lastHw = hw;
+
+        bool pinApplied = hw.NvidiaGpuPreferenceApplied;
+        // Automatically apply High-Performance GPU preference whenever SDK is valid and dGPU/multi-GPU is present
+        if ((hw.HasNvidiaGpu || hw.GpuCount > 1) && !pinApplied && _sdkService.IsSdkValid(_settings.AndroidSdkPath))
+        {
+            var (ok, msg) = _hardwareService.ApplyHighPerformanceGpuPreference(_settings.AndroidSdkPath);
+            AppendLog($"[GPU] {msg}");
+            if (ok)
+            {
+                pinApplied = true;
+                hw.NvidiaGpuPreferenceApplied = true;
+            }
+        }
+
         Dispatcher.Invoke(() =>
         {
             DrawerCpuText.Text = hw.CpuName;
@@ -333,25 +393,52 @@ public partial class MainWindow : Window
             DrawerAccelBadge.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hw.WhpxReady ? "#0E2918" : "#331417"));
             DrawerAccelText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hw.WhpxReady ? "#22C55E" : "#EF4444"));
 
-            HwCpuText.Text = $"CPU: {hw.CpuName} ({hw.LogicalProcessors} threads)";
-            HwGpuText.Text = $"GPU: {hw.GpuName}";
-            HwRamText.Text = $"Memory: {hw.TotalRamGb:0.0} GB RAM";
+            HwCpuText.Text = $"CPU: {hw.CpuName} ({hw.PhysicalCores} physical cores / {hw.LogicalProcessors} threads • recommended: {hw.RecommendedCpuCores} vCPUs)";
+            HwGpuText.Text = $"GPU: {hw.GpuName}{(hw.GpuCount == 1 ? " (single GPU)" : "")}";
+            HwDisplayText.Text = $"Target Display: {hw.MonitorWidth}×{hw.MonitorHeight} @ {hw.MonitorRefreshRateHz} Hz";
+            HwRamText.Text = $"Memory: {hw.TotalRamGb:0.0} GB RAM (recommended allocation: {hw.RecommendedRamMb} MB)";
             HwAccelText.Text = $"Hypervisor: {hw.AccelStatusText}";
-            HwNvidiaPinText.Text = hw.NvidiaGpuPreferenceApplied
-                ? "NVIDIA High-Performance GPU Pin: ACTIVE (emulator.exe + qemu-system-x86_64.exe)"
-                : "NVIDIA High-Performance GPU Pin: Not yet applied (click button to pin dGPU)";
-        });
+            HwAccelText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hw.WhpxReady ? "#22C55E" : "#FAAD3F"));
+            HwAudioDeviceText.Text = $"Windows Output: {hw.DefaultAudioDevice}";
 
-        // Automatically apply NVIDIA High-Performance GPU preference on first run if NVIDIA GPU is present
-        if (hw.HasNvidiaGpu && !hw.NvidiaGpuPreferenceApplied && _sdkService.IsSdkValid(_settings.AndroidSdkPath))
-        {
-            var (ok, msg) = _hardwareService.ApplyHighPerformanceGpuPreference(_settings.AndroidSdkPath);
-            AppendLog($"[GPU] {msg}");
-            if (ok)
+            EnableWhpxEngineBtn.Visibility = (!hw.WhpxReady && _sdkService.IsSdkValid(_settings.AndroidSdkPath)) ? Visibility.Visible : Visibility.Collapsed;
+
+            UpdateGpuPinUi(pinApplied, hw);
+            UpdatePerfLabels();
+
+            if (_lastSetupStatus != null)
             {
-                Dispatcher.Invoke(() =>
-                    HwNvidiaPinText.Text = "NVIDIA High-Performance GPU Pin: ACTIVE (emulator.exe + qemu-system-x86_64.exe)");
+                _lastSetupStatus.WhpxReady = hw.WhpxReady;
+                RenderSetupStatusUi(_lastSetupStatus);
             }
+        });
+    }
+
+    private void UpdateGpuPinUi(bool applied, HardwareInfo hw)
+    {
+        if (applied)
+        {
+            HwNvidiaPinText.Text = "High-Performance GPU Pin: ACTIVE (auto-applied to emulator.exe + qemu-system-x86_64.exe)";
+            HwNvidiaPinText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22C55E"));
+            PinGpuBtn.Content = "GPU Pinned ✓";
+            PinGpuBtn.Style = (Style)FindResource("DarkButton");
+            PinGpuBtn.IsEnabled = true;
+        }
+        else if (!_sdkService.IsSdkValid(_settings.AndroidSdkPath))
+        {
+            HwNvidiaPinText.Text = "High-Performance GPU Pin: Waiting for Android SDK install (auto-applies automatically)";
+            HwNvidiaPinText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#A1A1AA"));
+            PinGpuBtn.Content = "Pin High-Perf GPU";
+            PinGpuBtn.Style = (Style)FindResource("DarkButton");
+            PinGpuBtn.IsEnabled = false;
+        }
+        else
+        {
+            HwNvidiaPinText.Text = "High-Performance GPU Pin: Not yet applied";
+            HwNvidiaPinText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FAAD3F"));
+            PinGpuBtn.Content = "Pin High-Perf GPU";
+            PinGpuBtn.Style = (Style)FindResource("PrimaryButton");
+            PinGpuBtn.IsEnabled = true;
         }
     }
 
@@ -381,17 +468,29 @@ public partial class MainWindow : Window
 
     private async Task EnsureEngineRunningAndAttachAsync(bool forceColdBoot = false)
     {
+        if (!_sdkService.IsSdkValid(_settings.AndroidSdkPath) ||
+            _sdkService.FindBestGamingSystemImageInfo(_settings.AndroidSdkPath, _settings.PreferStandard4KbImage) == null)
+        {
+            if (_isSetupRunning)
+            {
+                SetFooter("Out-of-the-box setup is currently installing SDK components. Please wait for it to finish.");
+                return;
+            }
+
+            var runSetup = DarkDialogWindow.ShowConfirm(
+                this,
+                "Install Required Android Components?",
+                "The Android Emulator or Play Store system image is not installed yet.\n\nDownload and install them automatically now?",
+                "Install Now");
+            if (!runSetup) return;
+
+            await RunSdkSetupAsync(missingOnly: true, includeSystemImage: true, silentIfUpToDate: false);
+            if (!_sdkService.IsSdkValid(_settings.AndroidSdkPath)) return;
+        }
+
         if (!_sdkService.AvdExists(_settings.AvdName))
         {
-            var createNow = DarkDialogWindow.ShowConfirm(
-                this,
-                "Create Dedicated Gaming AVD?",
-                $"Your dedicated gaming AVD '{_settings.AvdName}' has not been created yet.\n\nCreate it now with your configured specs ({_settings.ResolutionPreset} {_settings.Orientation}, {_settings.CpuCores} cores, {_settings.RamMb} MB RAM, {_settings.DiskGb} GB storage) and launch?",
-                "Create & Launch");
-
-            if (!createNow) return;
-
-            var (created, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings);
+            var (created, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings, _lastHw.PhysicalCores, _lastHw.MonitorRefreshRateHz);
             AppendLog($"[AVD] {msg}");
             RefreshAvdStatusUi();
             if (!created)
@@ -405,16 +504,13 @@ public partial class MainWindow : Window
         {
             SetFooter(forceColdBoot ? "Cold booting Android gaming engine..." : "Starting Android gaming engine (Quick Boot)...");
 
-            // Spawn the emulator window at the top-left of the target monitor.
-            // Wait until Android finishes booting before stripping window chrome (WS_POPUP) / resizing,
-            // so Qt/OpenGL surface creation and Quick Boot snapshot restore cannot deadlock mid-boot.
             var screens = System.Windows.Forms.Screen.AllScreens;
             var target = (_settings.TargetMonitorIndex >= 0 && _settings.TargetMonitorIndex < screens.Length)
                 ? screens[_settings.TargetMonitorIndex]
                 : System.Windows.Forms.Screen.PrimaryScreen ?? screens[0];
             _sdkService.SetEmulatorStartPosition(_settings.AvdName, target.WorkingArea.X, target.WorkingArea.Y);
 
-            var started = await _engine.StartAsync(_settings, forceColdBoot: forceColdBoot);
+            var started = await _engine.StartAsync(_settings, _lastHw, forceColdBoot: forceColdBoot);
             if (!started)
             {
                 DarkDialogWindow.ShowInfo(this, "Engine Start Failed",
@@ -826,11 +922,68 @@ public partial class MainWindow : Window
         if (!_isLoadingUi) UpdatePerfLabels();
     }
 
+    private void PerfProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingUi || PerfProfileCombo == null) return;
+        var profile = GetComboContent(PerfProfileCombo, "UltraGaming");
+        if (profile.Equals("UltraGaming", StringComparison.OrdinalIgnoreCase))
+        {
+            HighSpeedGlCheck.IsChecked = true;
+            CudaDecodeCheck.IsChecked = true;
+            Vulkan14Check.IsChecked = true;
+            DisableAnimCheck.IsChecked = true;
+            FixedPerfModeCheck.IsChecked = true;
+            SelectComboByContent(ProcessPriorityCombo, "High");
+            SelectComboByContent(GpuModeCombo, "host");
+        }
+        else if (profile.Equals("Balanced", StringComparison.OrdinalIgnoreCase))
+        {
+            HighSpeedGlCheck.IsChecked = true;
+            CudaDecodeCheck.IsChecked = true;
+            Vulkan14Check.IsChecked = false;
+            DisableAnimCheck.IsChecked = true;
+            FixedPerfModeCheck.IsChecked = false;
+            SelectComboByContent(ProcessPriorityCombo, "AboveNormal");
+            SelectComboByContent(GpuModeCombo, "host");
+        }
+        else
+        {
+            HighSpeedGlCheck.IsChecked = false;
+            CudaDecodeCheck.IsChecked = false;
+            Vulkan14Check.IsChecked = false;
+            DisableAnimCheck.IsChecked = false;
+            FixedPerfModeCheck.IsChecked = false;
+            SelectComboByContent(ProcessPriorityCombo, "Normal");
+            SelectComboByContent(GpuModeCombo, "auto");
+        }
+    }
+
     private void UpdatePerfLabels()
     {
-        if (CpuCoresLabel != null) CpuCoresLabel.Text = $"CPU Cores: {(int)CpuCoresSlider.Value}";
-        if (RamLabel != null) RamLabel.Text = $"RAM Allocation: {(int)RamSlider.Value} MB";
-        if (DiskLabel != null) DiskLabel.Text = $"Game Storage Partition: {(int)DiskSlider.Value} GB";
+        int cores = (int)(CpuCoresSlider?.Value ?? 4);
+        int ram = (int)(RamSlider?.Value ?? 4096);
+        int disk = (int)(DiskSlider?.Value ?? 32);
+
+        if (CpuCoresLabel != null)
+            CpuCoresLabel.Text = _lastHw.PhysicalCores > 0
+                ? $"CPU Cores: {cores} (host has {_lastHw.PhysicalCores} physical cores • recommended: {_lastHw.RecommendedCpuCores})"
+                : $"CPU Cores: {cores}";
+
+        if (CpuOvercommitNote != null)
+        {
+            if (_lastHw.PhysicalCores >= 2 && cores > _lastHw.PhysicalCores)
+            {
+                CpuOvercommitNote.Text = $"Will be capped to {_lastHw.PhysicalCores} physical cores at launch to avoid WHPX stalls & audio clipping.";
+                CpuOvercommitNote.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                CpuOvercommitNote.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        if (RamLabel != null) RamLabel.Text = $"RAM Allocation: {ram} MB";
+        if (DiskLabel != null) DiskLabel.Text = $"Game Storage Partition: {disk} GB";
     }
 
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -843,27 +996,144 @@ public partial class MainWindow : Window
         if (VolumeLabel != null) VolumeLabel.Text = $"Game Media Volume: {(int)VolumeSlider.Value}%";
     }
 
-    private async void SaveAudioSettings_Click(object sender, RoutedEventArgs e)
+    private void ReadPerfSettingsFromUi()
+    {
+        var profileName = GetComboContent(PerfProfileCombo, "UltraGaming");
+        _settings.PerformanceProfile = Enum.TryParse<PerformanceProfile>(profileName, true, out var prof)
+            ? prof
+            : PerformanceProfile.UltraGaming;
+        _settings.VsyncRate = GetComboContent(VsyncRateCombo, "auto");
+        _settings.ProcessPriority = GetComboContent(ProcessPriorityCombo, "High");
+        _settings.ResolutionPreset = GetComboContent(ResolutionCombo, "1920x1080");
+        _settings.Orientation = GetComboContent(OrientationCombo, "landscape");
+        _settings.GpuMode = GetComboContent(GpuModeCombo, "host");
+        _settings.CpuCores = (int)CpuCoresSlider.Value;
+        _settings.RamMb = (int)RamSlider.Value;
+        _settings.DiskGb = (int)DiskSlider.Value;
+        _settings.HighSpeedGlPipeline = HighSpeedGlCheck.IsChecked == true;
+        _settings.EnableCudaVideoDecoder = CudaDecodeCheck.IsChecked == true;
+        _settings.EnableVulkan14 = Vulkan14Check.IsChecked == true;
+        _settings.DisableAndroidAnimations = DisableAnimCheck.IsChecked == true;
+        _settings.EnableFixedPerformanceMode = FixedPerfModeCheck.IsChecked == true;
+        _settings.UseQuickBoot = QuickBootCheck.IsChecked == true;
+        _settings.SaveSnapshotOnExit = SaveOnExitCheck.IsChecked == true;
+    }
+
+    private void ReadAudioSettingsFromUi()
     {
         _settings.EnableAudio = EnableAudioCheck.IsChecked == true;
+        _settings.UseLegacyHdaAudio = LegacyHdaAudioCheck.IsChecked == true;
+        _settings.DisableAndroidUiSounds = DisableUiSoundsCheck.IsChecked == true;
         _settings.AllowHostMicrophone = AllowHostMicCheck.IsChecked == true;
         _settings.StartMuted = StartMutedCheck.IsChecked == true;
-        _settings.AudioBackend = GetComboContent(AudioBackendCombo, "auto");
+        _settings.AudioBackend = GetComboContent(AudioBackendCombo, "winaudio");
         _settings.DefaultMediaVolume = (int)VolumeSlider.Value;
+    }
+
+    private async void ApplyRecommendedTuning_Click(object sender, RoutedEventArgs e)
+    {
+        _isLoadingUi = true;
+        try
+        {
+            SelectComboByContent(PerfProfileCombo, "UltraGaming");
+            SelectComboByContent(VsyncRateCombo, "auto");
+            SelectComboByContent(ProcessPriorityCombo, "High");
+            SelectComboByContent(GpuModeCombo, "host");
+            CpuCoresSlider.Value = Math.Clamp(_lastHw.RecommendedCpuCores, 2, 12);
+            RamSlider.Value = Math.Clamp(_lastHw.RecommendedRamMb, 2048, 12288);
+            HighSpeedGlCheck.IsChecked = true;
+            CudaDecodeCheck.IsChecked = true;
+            Vulkan14Check.IsChecked = true;
+            DisableAnimCheck.IsChecked = true;
+            FixedPerfModeCheck.IsChecked = true;
+            QuickBootCheck.IsChecked = true;
+            SaveOnExitCheck.IsChecked = true;
+        }
+        finally
+        {
+            _isLoadingUi = false;
+        }
+
+        UpdatePerfLabels();
+        ReadPerfSettingsFromUi();
         _settingsService.Save(_settings);
 
         if (_sdkService.AvdExists(_settings.AvdName))
         {
-            var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings);
+            var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings, _lastHw.PhysicalCores, _lastHw.MonitorRefreshRateHz);
+            AppendLog($"[AVD] {msg}");
+            RefreshAvdStatusUi();
+        }
+
+        if (_engine.State == EngineState.Running)
+        {
+            _engine.ApplyQemuProcessPriority(_settings.ProcessPriority);
+            await _engine.ApplyAndroidRuntimeTuningAsync(_settings, EmulatorEngineService.NormalizeDnsServers(_settings.DnsServer));
+        }
+
+        SetFooter($"Applied recommended UltraGaming tuning ({_settings.CpuCores} vCPUs, {_settings.RamMb} MB RAM, {_settings.ProcessPriority} priority). Restart engine to apply AVD/GL changes.");
+    }
+
+    private async void ApplyAntiClippingPreset_Click(object sender, RoutedEventArgs e)
+    {
+        _isLoadingUi = true;
+        try
+        {
+            EnableAudioCheck.IsChecked = true;
+            DisableUiSoundsCheck.IsChecked = true;
+            AllowHostMicCheck.IsChecked = false;
+            StartMutedCheck.IsChecked = false;
+            SelectComboByContent(AudioBackendCombo, "winaudio");
+            VolumeSlider.Value = 70;
+        }
+        finally
+        {
+            _isLoadingUi = false;
+        }
+
+        UpdateVolumeLabel();
+        ReadAudioSettingsFromUi();
+        _settingsService.Save(_settings);
+
+        if (_sdkService.AvdExists(_settings.AvdName))
+        {
+            var (_, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings, _lastHw.PhysicalCores, _lastHw.MonitorRefreshRateHz);
+            AppendLog($"[AUDIO] {msg}");
+        }
+
+        if (_engine.State == EngineState.Running)
+        {
+            await _engine.ApplyAndroidRuntimeTuningAsync(_settings);
+            await _engine.SetMediaVolumePercentAsync(_settings.DefaultMediaVolume);
+        }
+
+        SetFooter("Applied anti-clipping audio preset (winaudio, 70% headroom, UI sounds off, mic capture off). Restart engine to apply backend change.");
+    }
+
+    private void OpenSoundPanel_Click(object sender, RoutedEventArgs e)
+    {
+        HardwareService.OpenSoundControlPanel();
+        SetFooter("Opened Windows Sound Control Panel. Set Default Format to 24-bit / 48000 Hz and disable Enhancements if clipping.");
+    }
+
+    private async void SaveAudioSettings_Click(object sender, RoutedEventArgs e)
+    {
+        ReadAudioSettingsFromUi();
+        _settingsService.Save(_settings);
+
+        if (_sdkService.AvdExists(_settings.AvdName))
+        {
+            var (_, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings, _lastHw.PhysicalCores, _lastHw.MonitorRefreshRateHz);
             AppendLog($"[AUDIO] {msg}");
         }
 
         if (_engine.State == EngineState.Running && _settings.EnableAudio)
         {
+            await _engine.ApplyAndroidRuntimeTuningAsync(_settings);
             await _engine.SetMediaVolumePercentAsync(_settings.StartMuted ? 0 : _settings.DefaultMediaVolume);
         }
 
-        SetFooter("Audio & sound settings saved (backend/enable changes take effect on next engine start).");
+        SetFooter("Audio & sound settings saved (backend / HDA / enable changes take effect on next engine start).");
     }
 
     private async void ApplyVolumeNow_Click(object sender, RoutedEventArgs e)
@@ -896,13 +1166,21 @@ public partial class MainWindow : Window
         AppendLog($"[GPU] {msg}");
         SetFooter(msg);
         await RefreshHardwareAsync();
-        DarkDialogWindow.ShowInfo(this, ok ? "NVIDIA GPU Pinned" : "GPU Pin Failed", msg);
+        DarkDialogWindow.ShowInfo(this, ok ? "High-Performance GPU Pinned" : "GPU Pin Failed", msg);
     }
 
     private async void RefreshHardware_Click(object sender, RoutedEventArgs e)
     {
         await RefreshHardwareAsync();
         SetFooter("Hardware diagnostics refreshed.");
+    }
+
+    private void EnableWhpx_Click(object sender, RoutedEventArgs e)
+    {
+        var (started, msg) = SdkSetupService.LaunchEnableWhpxElevated();
+        AppendLog($"[WHPX] {msg}");
+        SetFooter(msg);
+        DarkDialogWindow.ShowInfo(this, started ? "WHPX Installer Launched" : "WHPX Enable Failed", msg);
     }
 
     private void GoToAvdSpecs_Click(object sender, RoutedEventArgs e)
@@ -913,20 +1191,18 @@ public partial class MainWindow : Window
     private void CreateOrUpdateAvd_Click(object sender, RoutedEventArgs e)
     {
         bool existedBefore = _sdkService.AvdExists(_settings.AvdName);
-        _settings.ResolutionPreset = GetComboContent(ResolutionCombo, "1920x1080");
-        _settings.Orientation = GetComboContent(OrientationCombo, "landscape");
-        _settings.GpuMode = GetComboContent(GpuModeCombo, "host");
-        _settings.CpuCores = (int)CpuCoresSlider.Value;
-        _settings.RamMb = (int)RamSlider.Value;
-        _settings.DiskGb = (int)DiskSlider.Value;
-        _settings.UseQuickBoot = QuickBootCheck.IsChecked == true;
-        _settings.SaveSnapshotOnExit = SaveOnExitCheck.IsChecked == true;
+        ReadPerfSettingsFromUi();
         _settingsService.Save(_settings);
 
-        var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings);
+        var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings, _lastHw.PhysicalCores, _lastHw.MonitorRefreshRateHz);
         AppendLog($"[AVD] {msg}");
         SetFooter(msg);
         RefreshAvdStatusUi();
+        if (_lastSetupStatus != null)
+        {
+            _lastSetupStatus.AvdExists = _sdkService.AvdExists(_settings.AvdName);
+            RenderSetupStatusUi(_lastSetupStatus);
+        }
 
         var title = ok ? (existedBefore ? "Gaming AVD Updated" : "Dedicated Gaming AVD Created") : "AVD Error";
         DarkDialogWindow.ShowInfo(this, title,
@@ -977,6 +1253,218 @@ public partial class MainWindow : Window
         await EnsureEngineRunningAndAttachAsync(forceColdBoot: true);
     }
 
+    // --- Out-of-the-Box SDK Setup & Updates ---
+    private void RenderSetupStatusUi(SdkSetupStatus status)
+    {
+        if (SetupPtText == null) return;
+
+        static string FormatLine(string label, bool installed, string currentVer, string latestVer, bool updateAvail)
+        {
+            if (!installed)
+                return string.IsNullOrWhiteSpace(latestVer)
+                    ? $"• {label}: Not installed"
+                    : $"• {label}: Not installed (latest: {latestVer})";
+            if (updateAvail && !string.IsNullOrWhiteSpace(latestVer))
+                return $"• {label}: {currentVer} → Update available ({latestVer})";
+            return string.IsNullOrWhiteSpace(currentVer)
+                ? $"• {label}: Installed ✓"
+                : $"• {label}: {currentVer} (up to date ✓)";
+        }
+
+        SetupPtText.Text = FormatLine("Platform-Tools (ADB)", status.PlatformToolsInstalled, status.PlatformToolsVersion, status.PlatformToolsLatestVersion, status.PlatformToolsUpdateAvailable);
+        SetupEmuText.Text = FormatLine("Android Emulator", status.EmulatorInstalled, status.EmulatorVersion, status.EmulatorLatestVersion, status.EmulatorUpdateAvailable);
+        SetupImgText.Text = FormatLine("Play Store Image (x86_64)", status.SystemImageInstalled, status.SystemImageVersion, status.SystemImageLatestVersion, status.SystemImageUpdateAvailable);
+        SetupAvdText.Text = status.AvdExists ? $"• Gaming AVD ({_settings.AvdName}): Ready ✓" : $"• Gaming AVD ({_settings.AvdName}): Will be created automatically";
+        SetupWhpxText.Text = status.WhpxReady ? "• WHPX Hypervisor: Ready ✓" : "• WHPX Hypervisor: Not enabled (click Enable WHPX)";
+
+        SetupPtText.Foreground = BrushForStatus(status.PlatformToolsInstalled, status.PlatformToolsUpdateAvailable);
+        SetupEmuText.Foreground = BrushForStatus(status.EmulatorInstalled, status.EmulatorUpdateAvailable);
+        SetupImgText.Foreground = BrushForStatus(status.SystemImageInstalled, status.SystemImageUpdateAvailable);
+        SetupAvdText.Foreground = BrushForStatus(status.AvdExists, false);
+        SetupWhpxText.Foreground = BrushForStatus(status.WhpxReady, false);
+
+        if (status.MissingRequiredComponents)
+        {
+            SetupSummaryText.Text = "Setup Required";
+            SetupSummaryBadge.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#331417"));
+            SetupSummaryText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EF4444"));
+            SetupInstallBtn.Content = "Auto-Setup / Install Missing";
+            SetupInstallBtn.Style = (Style)FindResource("PrimaryButton");
+        }
+        else if (status.AnyUpdateAvailable)
+        {
+            SetupSummaryText.Text = "Updates Available";
+            SetupSummaryBadge.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#2B1B0E"));
+            SetupSummaryText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FAAD3F"));
+            SetupInstallBtn.Content = "Update SDK Components";
+            SetupInstallBtn.Style = (Style)FindResource("PrimaryButton");
+        }
+        else
+        {
+            SetupSummaryText.Text = "Ready ✓";
+            SetupSummaryBadge.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#0E2918"));
+            SetupSummaryText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22C55E"));
+            SetupInstallBtn.Content = "Verify / Re-Run Setup";
+            SetupInstallBtn.Style = (Style)FindResource("DarkButton");
+        }
+
+        EnableWhpxSettingsBtn.Visibility = !status.WhpxReady ? Visibility.Visible : Visibility.Collapsed;
+
+        var avdImg = _sdkService.AvdExists(_settings.AvdName) ? _sdkService.GetAvdSystemImagePath(_settings.AvdName) : null;
+        bool avdIsPs16k = !string.IsNullOrWhiteSpace(avdImg) && avdImg.Contains("ps16k", StringComparison.OrdinalIgnoreCase);
+        SwitchTo4KbBtn.Visibility = (avdIsPs16k && status.HasStandard4KbImageInstalled) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static SolidColorBrush BrushForStatus(bool ok, bool warning)
+    {
+        var hex = !ok ? "#EF4444" : (warning ? "#FAAD3F" : "#22C55E");
+        return new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+    }
+
+    private async Task CheckSdkUpdatesSilentlyAsync()
+    {
+        try
+        {
+            var status = await _setupService.CheckRemoteUpdatesAsync(_settings, _lastHw.WhpxReady);
+            _lastSetupStatus = status;
+            Dispatcher.Invoke(() => RenderSetupStatusUi(status));
+        }
+        catch { }
+    }
+
+    private async void CheckSdkUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdatesBtn.IsEnabled = false;
+        SetFooter("Checking Google Android SDK repository for updates...");
+        try
+        {
+            var status = await _setupService.CheckRemoteUpdatesAsync(_settings, _lastHw.WhpxReady);
+            _lastSetupStatus = status;
+            RenderSetupStatusUi(status);
+            SetFooter(status.AnyUpdateAvailable
+                ? "Updates found! Click 'Update SDK Components' to install."
+                : "All Android SDK components are up to date.");
+        }
+        catch (Exception ex)
+        {
+            SetFooter($"Update check failed: {ex.Message}");
+            AppendLog($"[SETUP] Update check failed: {ex.Message}");
+        }
+        finally
+        {
+            CheckUpdatesBtn.IsEnabled = true;
+        }
+    }
+
+    private async void RunSdkSetup_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AutoSetupOnStartup = AutoSetupOnStartupCheck.IsChecked == true;
+        _settings.PreferStandard4KbImage = PreferStandard4KbCheck.IsChecked == true;
+        _settings.AndroidSdkPath = SdkPathBox.Text.Trim();
+        _settingsService.Save(_settings);
+
+        await RunSdkSetupAsync(missingOnly: false, includeSystemImage: true, silentIfUpToDate: false);
+    }
+
+    private async Task RunSdkSetupAsync(bool missingOnly, bool includeSystemImage, bool silentIfUpToDate)
+    {
+        if (_isSetupRunning) return;
+        _isSetupRunning = true;
+        _setupCts?.Dispose();
+        _setupCts = new CancellationTokenSource();
+
+        SetupInstallBtn.IsEnabled = false;
+        CheckUpdatesBtn.IsEnabled = false;
+        AutoSetupBanner.Visibility = Visibility.Visible;
+        SettingsSetupProgressPanel.Visibility = Visibility.Visible;
+        SettingsSetupCancelBtn.Visibility = Visibility.Visible;
+        AutoSetupCancelBtn.Visibility = Visibility.Visible;
+
+        var progress = new Progress<SdkSetupProgress>(p =>
+        {
+            AutoSetupStageText.Text = p.Stage;
+            AutoSetupDetailText.Text = p.Detail;
+            AutoSetupProgressBar.IsIndeterminate = p.IsIndeterminate;
+            if (!p.IsIndeterminate) AutoSetupProgressBar.Value = p.Percent;
+
+            SettingsSetupStageText.Text = p.Stage;
+            SettingsSetupDetailText.Text = p.Detail;
+            SettingsSetupProgressBar.IsIndeterminate = p.IsIndeterminate;
+            if (!p.IsIndeterminate) SettingsSetupProgressBar.Value = p.Percent;
+        });
+
+        try
+        {
+            var (ok, msg, updatedStatus) = await _setupService.InstallOrUpdateAsync(
+                _settings,
+                _lastHw,
+                missingOnly: missingOnly,
+                includeSystemImage: includeSystemImage,
+                progress: progress,
+                log: AppendLog,
+                ct: _setupCts.Token);
+
+            _lastSetupStatus = updatedStatus;
+            SdkPathBox.Text = _settings.AndroidSdkPath;
+            _settingsService.Save(_settings);
+
+            await RefreshHardwareAsync();
+            RefreshAvdStatusUi();
+            RenderSetupStatusUi(updatedStatus);
+            SetFooter(msg);
+
+            if (ok)
+            {
+                await Task.Delay(1500);
+                AutoSetupBanner.Visibility = Visibility.Collapsed;
+            }
+            else if (!silentIfUpToDate && !msg.Contains("canceled", StringComparison.OrdinalIgnoreCase))
+            {
+                DarkDialogWindow.ShowInfo(this, "SDK Setup", msg);
+            }
+        }
+        finally
+        {
+            _isSetupRunning = false;
+            SetupInstallBtn.IsEnabled = true;
+            CheckUpdatesBtn.IsEnabled = true;
+            SettingsSetupCancelBtn.Visibility = Visibility.Collapsed;
+            AutoSetupCancelBtn.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void CancelSdkSetup_Click(object sender, RoutedEventArgs e)
+    {
+        _setupCts?.Cancel();
+        SetFooter("Canceling SDK download...");
+    }
+
+    private async void SwitchAvdTo4Kb_Click(object sender, RoutedEventArgs e)
+    {
+        var best4Kb = _sdkService.FindBestGamingSystemImageInfo(_settings.AndroidSdkPath, preferStandard4Kb: true);
+        if (best4Kb == null || best4Kb.IsPs16k)
+        {
+            DarkDialogWindow.ShowInfo(this, "No 4KB Image Found", "Install a standard 4KB Play Store image first using 'Update SDK Components'.");
+            return;
+        }
+
+        bool okConfirm = DarkDialogWindow.ShowConfirm(
+            this,
+            "Switch AVD to Standard 4KB Image?",
+            $"This will update '{_settings.AvdName}' to use '{best4Kb.ApiLabel}' (standard 4KB page size) and perform a fresh boot.\n\nImportant: Switching page-size images on an existing AVD may require wiping Android app data if it fails to boot. Continue?",
+            "Switch Image");
+        if (!okConfirm) return;
+
+        if (_engine.State != EngineState.Stopped)
+            await _engine.StopAsync(saveSnapshot: false);
+
+        var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(_settings, _lastHw.PhysicalCores, _lastHw.MonitorRefreshRateHz, switchSystemImage: true);
+        AppendLog($"[AVD] {msg}");
+        RefreshAvdStatusUi();
+        if (_lastSetupStatus != null) RenderSetupStatusUi(_lastSetupStatus);
+        SetFooter(ok ? $"Switched '{_settings.AvdName}' to {best4Kb.ApiLabel} (4KB). Click Cold Boot Engine to start fresh." : msg);
+    }
+
     // --- Settings & Logs ---
     private void BrowseSdk_Click(object sender, RoutedEventArgs e)
     {
@@ -999,6 +1487,8 @@ public partial class MainWindow : Window
 
     private async void SaveGeneralSettings_Click(object sender, RoutedEventArgs e)
     {
+        _settings.AutoSetupOnStartup = AutoSetupOnStartupCheck.IsChecked == true;
+        _settings.PreferStandard4KbImage = PreferStandard4KbCheck.IsChecked == true;
         _settings.AndroidSdkPath = SdkPathBox.Text.Trim();
         _settings.AvdName = string.IsNullOrWhiteSpace(AvdNameBox.Text) ? "xEmulator_Gaming" : AvdNameBox.Text.Trim();
         _settings.TargetMonitorIndex = Math.Max(0, MonitorCombo.SelectedIndex);
@@ -1008,6 +1498,8 @@ public partial class MainWindow : Window
         _settingsService.Save(_settings);
         RefreshAvdStatusUi();
         await RefreshHardwareAsync();
+        _lastSetupStatus = _setupService.InspectLocal(_settings, _lastHw.WhpxReady);
+        RenderSetupStatusUi(_lastSetupStatus);
         SetFooter("Settings saved.");
     }
 

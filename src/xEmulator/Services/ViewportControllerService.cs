@@ -43,9 +43,12 @@ public sealed class ViewportControllerService : IDisposable
     private uint _hookedPid;
 
     private readonly DispatcherTimer _enforceDebounce;
+    private volatile bool _isEmulatorFocusedCached;
 
     public bool IsTrueFullscreen { get; private set; }
     public IntPtr EmulatorHwnd => _mainEmulatorHwnd;
+    /// <summary>Lock-free cached focus state updated by WinEvent foreground hook (safe inside WH_MOUSE_LL/WH_KEYBOARD_LL).</summary>
+    public bool IsEmulatorFocusedCached => _isEmulatorFocusedCached;
 
     public event Action<bool>? FullscreenStateChanged;
     /// <summary>Raised (on the UI thread) whenever the system foreground window changes.</summary>
@@ -184,7 +187,14 @@ public sealed class ViewportControllerService : IDisposable
         _lastApplyUtc = DateTime.UtcNow;
 
         if (activate)
+        {
             Win32Native.ForceForeground(_mainEmulatorHwnd);
+            _isEmulatorFocusedCached = true;
+        }
+        else
+        {
+            UpdateCachedFocus();
+        }
 
         FullscreenStateChanged?.Invoke(IsTrueFullscreen);
     }
@@ -234,6 +244,7 @@ public sealed class ViewportControllerService : IDisposable
         _capturedOriginalStyle = false;
         _settledSize = null;
         IsTrueFullscreen = false;
+        _isEmulatorFocusedCached = false;
     }
 
     public void Dispose()
@@ -252,7 +263,35 @@ public sealed class ViewportControllerService : IDisposable
 
     private void OnForegroundEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        try { ForegroundChanged?.Invoke(); } catch { }
+        try
+        {
+            UpdateCachedFocus(hwnd);
+            ForegroundChanged?.Invoke();
+        }
+        catch { }
+    }
+
+    private void UpdateCachedFocus(IntPtr fgOverride = default)
+    {
+        if (_mainEmulatorHwnd == IntPtr.Zero)
+        {
+            _isEmulatorFocusedCached = false;
+            return;
+        }
+        var fg = fgOverride != IntPtr.Zero ? fgOverride : Win32Native.GetForegroundWindow();
+        if (fg == IntPtr.Zero)
+        {
+            _isEmulatorFocusedCached = false;
+            return;
+        }
+        if (fg == _mainEmulatorHwnd)
+        {
+            _isEmulatorFocusedCached = true;
+            return;
+        }
+        Win32Native.GetWindowThreadProcessId(fg, out var fgPid);
+        Win32Native.GetWindowThreadProcessId(_mainEmulatorHwnd, out var emuPid);
+        _isEmulatorFocusedCached = emuPid != 0 && fgPid == emuPid;
     }
 
     private void OnQemuWinEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)

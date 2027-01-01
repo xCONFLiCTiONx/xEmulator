@@ -4,6 +4,15 @@ using xEmulator.Models;
 
 namespace xEmulator.Services;
 
+public sealed class InstalledSystemImageInfo
+{
+    public string RelativeDir { get; init; } = string.Empty;
+    public string PackageId { get; init; } = string.Empty;
+    public string ApiLabel { get; init; } = string.Empty;
+    public bool IsPlayStore { get; init; }
+    public bool IsPs16k { get; init; }
+}
+
 public sealed class AndroidSdkService
 {
     public string GetEmulatorExe(string sdkPath) => Path.Combine(sdkPath, "emulator", "emulator.exe");
@@ -15,6 +24,33 @@ public sealed class AndroidSdkService
         => !string.IsNullOrWhiteSpace(sdkPath)
            && File.Exists(GetEmulatorExe(sdkPath))
            && File.Exists(GetAdbExe(sdkPath));
+
+    public static string ReadPackageRevision(string componentDir)
+    {
+        try
+        {
+            var props = Path.Combine(componentDir, "source.properties");
+            if (!File.Exists(props)) return string.Empty;
+            foreach (var line in File.ReadLines(props))
+            {
+                if (line.StartsWith("Pkg.Revision=", StringComparison.OrdinalIgnoreCase))
+                    return line["Pkg.Revision=".Length..].Trim();
+            }
+        }
+        catch { }
+        return string.Empty;
+    }
+
+    public static (int Major, int Minor) ParseApiVersion(string apiDirName)
+    {
+        // e.g. "android-37.2" -> (37, 2), "android-35" -> (35, 0), "android-36.1-ext19" -> (36, 1)
+        var match = System.Text.RegularExpressions.Regex.Match(apiDirName, @"android-(\d+)(?:\.(\d+))?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!match.Success) return (0, 0);
+        int.TryParse(match.Groups[1].Value, out int maj);
+        int min = 0;
+        if (match.Groups[2].Success) int.TryParse(match.Groups[2].Value, out min);
+        return (maj, min);
+    }
 
     public List<string> ListAvds(string sdkPath)
     {
@@ -48,17 +84,23 @@ public sealed class AndroidSdkService
         return result;
     }
 
-    public string? FindBestGamingSystemImage(string sdkPath)
+    public string? FindBestGamingSystemImage(string sdkPath, bool preferStandard4Kb = true)
+        => FindBestGamingSystemImageInfo(sdkPath, preferStandard4Kb)?.RelativeDir;
+
+    public InstalledSystemImageInfo? FindBestGamingSystemImageInfo(string sdkPath, bool preferStandard4Kb = true)
     {
         var sysImagesRoot = Path.Combine(sdkPath, "system-images");
         if (!Directory.Exists(sysImagesRoot)) return null;
 
-        // Prefer Play Store x86_64 (non-wear) images, newest API level first
-        var candidates = new List<(int Score, string RelativeSysDir, string PackageId)>();
+        var candidates = new List<((int Tier, int PageBonus, int StableBonus, int Major, int Minor) Score, InstalledSystemImageInfo Info)>();
 
         foreach (var apiDir in Directory.GetDirectories(sysImagesRoot))
         {
             var apiName = Path.GetFileName(apiDir);
+            var lowerApi = apiName.ToLowerInvariant();
+            bool isPreview = lowerApi.Contains("canary") || lowerApi.Contains("beta") || lowerApi.Contains("alpha") || lowerApi.Contains("preview");
+            var (major, minor) = ParseApiVersion(apiName);
+
             foreach (var tagDir in Directory.GetDirectories(apiDir))
             {
                 var tagName = Path.GetFileName(tagDir);
@@ -73,21 +115,48 @@ public sealed class AndroidSdkService
                     if (!abiName.Equals("x86_64", StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    int score = 0;
-                    if (tagName.Contains("playstore", StringComparison.OrdinalIgnoreCase)) score += 1000;
-                    else if (tagName.Contains("google_apis", StringComparison.OrdinalIgnoreCase)) score += 500;
+                    // Verify actual system image files exist (not an empty/partial folder)
+                    if (!File.Exists(Path.Combine(abiDir, "system.img")) &&
+                        !File.Exists(Path.Combine(abiDir, "kernel-ranchu")))
+                        continue;
 
-                    var digits = new string(apiName.Where(char.IsDigit).ToArray());
-                    if (int.TryParse(digits, out var apiNum)) score += apiNum;
+                    bool isPlayStore = tagName.Contains("playstore", StringComparison.OrdinalIgnoreCase);
+                    bool isPs16k = tagName.Contains("ps16k", StringComparison.OrdinalIgnoreCase);
+                    int tier = isPlayStore ? 2 : (tagName.Contains("google_apis", StringComparison.OrdinalIgnoreCase) ? 1 : 0);
+                    int pageBonus = (!preferStandard4Kb || !isPs16k) ? 1 : 0;
+                    int stableBonus = isPreview ? 0 : 1;
 
                     var rel = Path.Combine("system-images", apiName, tagName, abiName) + Path.DirectorySeparatorChar;
                     var pkgId = $"system-images;{apiName};{tagName};{abiName}";
-                    candidates.Add((score, rel, pkgId));
+                    candidates.Add(((tier, pageBonus, stableBonus, major, minor), new InstalledSystemImageInfo
+                    {
+                        RelativeDir = rel,
+                        PackageId = pkgId,
+                        ApiLabel = apiName,
+                        IsPlayStore = isPlayStore,
+                        IsPs16k = isPs16k
+                    }));
                 }
             }
         }
 
-        return candidates.OrderByDescending(c => c.Score).FirstOrDefault().RelativeSysDir;
+        return candidates.OrderByDescending(c => c.Score).FirstOrDefault().Info;
+    }
+
+    public string? GetAvdSystemImagePath(string avdName)
+    {
+        try
+        {
+            var cfg = Path.Combine(GetAvdDirectoryPath(avdName), "config.ini");
+            if (!File.Exists(cfg)) return null;
+            foreach (var line in File.ReadLines(cfg))
+            {
+                if (line.StartsWith("image.sysdir.1=", StringComparison.OrdinalIgnoreCase))
+                    return line["image.sysdir.1=".Length..].Trim();
+            }
+        }
+        catch { }
+        return null;
     }
 
     public bool AvdExists(string avdName)
@@ -100,11 +169,6 @@ public sealed class AndroidSdkService
     public string GetAvdDirectoryPath(string avdName)
         => Path.Combine(GetAvdRootDir(), $"{avdName}.avd");
 
-    /// <summary>
-    /// Seeds the emulator's remembered window position (emulator-user.ini) so its window spawns at the
-    /// top-left of the target monitor instead of wherever it was last left. Placement is still enforced
-    /// by ViewportControllerService the moment the window appears.
-    /// </summary>
     public void SetEmulatorStartPosition(string avdName, int x, int y)
     {
         try
@@ -127,10 +191,7 @@ public sealed class AndroidSdkService
             Set("window.y", y.ToString());
             File.WriteAllLines(path, lines);
         }
-        catch
-        {
-            // Non-fatal: the viewport controller still moves the window when it appears.
-        }
+        catch { }
     }
 
     public (bool Success, string Message) DeleteAvd(string avdName)
@@ -149,16 +210,16 @@ public sealed class AndroidSdkService
         }
     }
 
-    public (bool Success, string Message) EnsureOrTuneGamingAvd(AppSettings settings)
+    public (bool Success, string Message) EnsureOrTuneGamingAvd(
+        AppSettings settings,
+        int hostPhysicalCores = 0,
+        int monitorRefreshHz = 60,
+        bool switchSystemImage = false)
     {
         try
         {
             if (!IsSdkValid(settings.AndroidSdkPath))
-                return (false, "Android SDK path is invalid. Verify emulator.exe and adb.exe exist.");
-
-            var relSysImg = FindBestGamingSystemImage(settings.AndroidSdkPath);
-            if (string.IsNullOrWhiteSpace(relSysImg))
-                return (false, "No x86_64 Google Play Store / Android system image found in SDK\\system-images.");
+                return (false, "Android SDK path is invalid. Use Auto-Setup in Settings to install it automatically.");
 
             var avdRoot = GetAvdRootDir();
             Directory.CreateDirectory(avdRoot);
@@ -168,13 +229,38 @@ public sealed class AndroidSdkService
             var avdIniPath = Path.Combine(avdRoot, $"{avdName}.ini");
             var configIniPath = Path.Combine(avdDir, "config.ini");
 
+            // Load existing config.ini first so we preserve existing userdata & image.sysdir.1 unless switching explicitly
+            var configLines = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (File.Exists(configIniPath))
+            {
+                foreach (var line in File.ReadAllLines(configIniPath))
+                {
+                    var idx = line.IndexOf('=');
+                    if (idx > 0)
+                        configLines[line[..idx].Trim()] = line[(idx + 1)..].Trim();
+                }
+            }
+
+            string? relSysImg = null;
+            if (!switchSystemImage && configLines.TryGetValue("image.sysdir.1", out var existingRel) && !string.IsNullOrWhiteSpace(existingRel))
+            {
+                var fullExisting = Path.Combine(settings.AndroidSdkPath, existingRel.TrimEnd('\\', '/'));
+                if (Directory.Exists(fullExisting) &&
+                    (File.Exists(Path.Combine(fullExisting, "system.img")) || File.Exists(Path.Combine(fullExisting, "kernel-ranchu"))))
+                {
+                    relSysImg = existingRel;
+                }
+            }
+
+            relSysImg ??= FindBestGamingSystemImage(settings.AndroidSdkPath, settings.PreferStandard4KbImage);
+            if (string.IsNullOrWhiteSpace(relSysImg))
+                return (false, "No x86_64 Google Play Store / Android system image found in SDK\\system-images.");
+
             Directory.CreateDirectory(avdDir);
 
-            // Parse API level target from system-images\android-XX\...
             var parts = relSysImg.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
-            var targetApi = parts.Length >= 2 ? parts[1] : "android-35";
+            var targetApi = parts.Length >= 2 ? parts[1] : "android-36";
 
-            // Write <avdName>.ini
             var avdIniContent = string.Join(Environment.NewLine, new[]
             {
                 "avd.ini.encoding=UTF-8",
@@ -187,42 +273,58 @@ public sealed class AndroidSdkService
             var (width, height, density) = ResolveDisplayMetrics(settings.ResolutionPreset, settings.Orientation);
             var playStoreEnabled = relSysImg.Contains("playstore", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
 
-            // Preserve existing hardware-qemu.ini / userdata if tuning existing AVD; update config.ini cleanly
-            var configLines = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (File.Exists(configIniPath))
+            // Never overcommit vCPUs beyond physical host cores (prevents WHPX lock-holder preemption & audio clipping!)
+            int maxSafeCores = hostPhysicalCores >= 2 ? hostPhysicalCores : 8;
+            int tunedCores = Math.Clamp(settings.CpuCores, 2, Math.Min(12, maxSafeCores));
+            int tunedRamMb = Math.Clamp(settings.RamMb, 2048, 12288);
+            int vmHeapMb = tunedRamMb switch
             {
-                foreach (var line in File.ReadAllLines(configIniPath))
-                {
-                    var idx = line.IndexOf('=');
-                    if (idx > 0)
-                    {
-                        configLines[line[..idx].Trim()] = line[(idx + 1)..].Trim();
-                    }
-                }
-            }
+                >= 8192 => 1024,
+                >= 6144 => 768,
+                >= 4096 => 576,
+                _ => 384
+            };
+            int vsyncHz = HardwareService.ResolveTargetRefreshRate(settings.VsyncRate, monitorRefreshHz);
 
-            // Apply high-performance gaming configuration
+            // High-performance gaming & low-latency audio configuration
             configLines["AvdId"] = avdName;
             configLines["avd.ini.displayname"] = "xEmulator Gaming";
             configLines["avd.ini.encoding"] = "UTF-8";
             configLines["PlayStore.enabled"] = playStoreEnabled;
             configLines["abi.type"] = "x86_64";
             configLines["hw.cpu.arch"] = "x86_64";
-            configLines["hw.cpu.ncore"] = Math.Clamp(settings.CpuCores, 2, 12).ToString();
-            configLines["hw.ramSize"] = Math.Clamp(settings.RamMb, 2048, 12288).ToString();
+            configLines["hw.cpu.ncore"] = tunedCores.ToString();
+            configLines["hw.ramSize"] = tunedRamMb.ToString();
+            configLines["vm.heapSize"] = vmHeapMb.ToString();
             configLines["disk.dataPartition.size"] = $"{Math.Clamp(settings.DiskGb, 8, 128)}G";
+            configLines["disk.cachePartition"] = "yes";
+            configLines["disk.cachePartition.size"] = "256M";
+            configLines["userdata.useQcow2"] = "yes";
+            configLines["hw.useext4"] = "yes";
+
+            // Graphics & GL/Vulkan transport buffers (4x larger ASG write buffer for smoother 3D frame pacing)
             configLines["hw.gpu.enabled"] = "yes";
             configLines["hw.gpu.mode"] = string.IsNullOrWhiteSpace(settings.GpuMode) ? "host" : settings.GpuMode;
+            configLines["hw.gltransport"] = "pipe";
+            configLines["hw.gltransport.asg.writeBufferSize"] = "4194304";
+            configLines["hw.gltransport.asg.writeStepSize"] = "4096";
+            configLines["hw.gltransport.asg.dataRingSize"] = "65536";
+            configLines["hw.gltransport.drawFlushInterval"] = "800";
+
             configLines["hw.lcd.width"] = width.ToString();
             configLines["hw.lcd.height"] = height.ToString();
             configLines["hw.lcd.density"] = density.ToString();
+            configLines["hw.lcd.vsync"] = vsyncHz.ToString();
             configLines["hw.initialOrientation"] = settings.Orientation.Equals("portrait", StringComparison.OrdinalIgnoreCase) ? "portrait" : "landscape";
             configLines["showDeviceFrame"] = "no";
             configLines["skin.name"] = $"{width}x{height}";
             configLines["skin.path"] = "_no_skin";
+
             configLines["hw.keyboard"] = "yes";
             configLines["hw.mainKeys"] = "no";
             configLines["hw.dPad"] = "yes";
+            configLines["hw.trackBall"] = "no";
+            configLines["hw.rotaryInput"] = "no";
             configLines["hw.audioOutput"] = settings.EnableAudio ? "yes" : "no";
             configLines["hw.audioInput"] = (settings.EnableAudio && settings.AllowHostMicrophone) ? "yes" : "no";
             configLines["hw.battery"] = "yes";
@@ -233,6 +335,13 @@ public sealed class AndroidSdkService
             configLines["sdcard.size"] = "1024M";
             configLines["hw.sensors.orientation"] = "yes";
             configLines["hw.sensors.proximity"] = "yes";
+            configLines["hw.sensors.humidity"] = "no";
+            configLines["hw.sensors.pressure"] = "no";
+            configLines["hw.sensors.temperature"] = "no";
+            configLines["hw.sensors.heart_rate"] = "no";
+            configLines["hw.sensors.wrist_tilt"] = "no";
+            configLines["hw.sensors.heading"] = "no";
+            configLines["hw.sensors.rgbclight"] = "no";
             configLines["hw.camera.back"] = "emulated";
             configLines["hw.camera.front"] = "emulated";
             configLines["fastboot.forceFastBoot"] = settings.UseQuickBoot ? "yes" : "no";
@@ -245,7 +354,7 @@ public sealed class AndroidSdkService
             var output = string.Join(Environment.NewLine, configLines.OrderBy(k => k.Key).Select(kv => $"{kv.Key}={kv.Value}")) + Environment.NewLine;
             File.WriteAllText(configIniPath, output);
 
-            return (true, $"Gaming AVD '{avdName}' configured ({width}x{height} {settings.Orientation}, {settings.CpuCores} cores, {settings.RamMb} MB RAM, GPU: {settings.GpuMode}).");
+            return (true, $"Gaming AVD '{avdName}' tuned ({width}x{height}@{vsyncHz}Hz, {tunedCores} vCPUs, {tunedRamMb} MB RAM / {vmHeapMb} MB heap, GPU: {settings.GpuMode}, img: {targetApi}).");
         }
         catch (Exception ex)
         {

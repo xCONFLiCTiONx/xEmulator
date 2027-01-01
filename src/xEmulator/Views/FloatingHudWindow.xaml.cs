@@ -39,9 +39,9 @@ public partial class FloatingHudWindow : Window
             Collapse();
         };
 
-        // Continuously assert HWND_TOPMOST while visible so fullscreen DWM / DirectFlip
-        // transitions or clicks inside the emulator can never bury the overlay.
-        _topmostTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        // Periodically verify HWND_TOPMOST while visible so fullscreen DWM / DirectFlip
+        // transitions can never bury the overlay, without spamming SetWindowPos every frame.
+        _topmostTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _topmostTimer.Tick += (_, _) =>
         {
             if (IsVisible)
@@ -199,11 +199,11 @@ public partial class FloatingHudWindow : Window
             {
                 _allowTemporaryDemote = false;
             }
-        }
 
-        Win32Native.SetWindowPos(hwnd, Win32Native.HWND_TOPMOST, 0, 0, 0, 0,
-            Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE |
-            Win32Native.SWP_SHOWWINDOW | Win32Native.SWP_NOOWNERZORDER);
+            Win32Native.SetWindowPos(hwnd, Win32Native.HWND_TOPMOST, 0, 0, 0, 0,
+                Win32Native.SWP_NOMOVE | Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE |
+                Win32Native.SWP_SHOWWINDOW | Win32Native.SWP_NOOWNERZORDER);
+        }
     }
 
     public void UpdateBadges(bool isTrueFullscreen, bool keymapEnabled)

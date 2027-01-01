@@ -39,7 +39,7 @@ public sealed class EmulatorEngineService : IDisposable
         _sdkService = sdkService;
     }
 
-    public async Task<bool> StartAsync(AppSettings settings, bool forceColdBoot = false, bool wipeData = false)
+    public async Task<bool> StartAsync(AppSettings settings, HardwareInfo? hw = null, bool forceColdBoot = false, bool wipeData = false)
     {
         if (State == EngineState.Booting) return false;
         if (State == EngineState.Running && IsQemuRunning()) return true;
@@ -51,31 +51,57 @@ public sealed class EmulatorEngineService : IDisposable
 
         if (!_sdkService.IsSdkValid(settings.AndroidSdkPath))
         {
-            Log("[ERROR] Invalid Android SDK path.");
+            Log("[ERROR] Invalid Android SDK path. Run Auto-Setup in Settings first.");
             return false;
         }
 
-        // Ensure AVD exists and is tuned
-        var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(settings);
+        int physCores = hw?.PhysicalCores ?? 0;
+        int monitorHz = hw?.MonitorRefreshRateHz ?? 60;
+        bool hasNvidia = hw?.HasNvidiaGpu ?? false;
+
+        // Ensure AVD exists and is tuned (cap vCPUs at physical cores to stop WHPX stalls & audio clipping)
+        var (ok, msg) = _sdkService.EnsureOrTuneGamingAvd(settings, physCores, monitorHz);
         Log($"[AVD] {msg}");
         if (!ok) return false;
 
         SetState(EngineState.Booting, forceColdBoot ? "Cold booting engine..." : "Quick booting engine...");
 
+        int maxSafeCores = physCores >= 2 ? physCores : 8;
+        int tunedCores = Math.Clamp(settings.CpuCores, 2, Math.Min(12, maxSafeCores));
+        int tunedRamMb = Math.Clamp(settings.RamMb, 2048, 12288);
+        int vsyncHz = HardwareService.ResolveTargetRefreshRate(settings.VsyncRate, monitorHz);
+
         var args = new List<string>
         {
             "-avd", settings.AvdName,
             "-gpu", string.IsNullOrWhiteSpace(settings.GpuMode) ? "host" : settings.GpuMode,
-            "-cores", Math.Clamp(settings.CpuCores, 2, 12).ToString(),
-            "-memory", Math.Clamp(settings.RamMb, 2048, 12288).ToString(),
+            "-cores", tunedCores.ToString(),
+            "-memory", tunedRamMb.ToString(),
+            "-vsync-rate", vsyncHz.ToString(),
             "-no-boot-anim",
             "-netdelay", "none",
-            "-netspeed", "full",
-            "-qt-hide-window"
+            "-netspeed", "full"
         };
 
-        // Note: -qt-hide-window hides the Qt window initially? Actually we WANT the Qt render window visible so we can fullscreen/maximize it!
-        args.Remove("-qt-hide-window");
+        // Per-launch performance & audio compatibility feature overrides
+        // (keeps Android Studio's global ~/.android/advancedFeatures.ini untouched).
+        var features = new List<string>();
+        if (settings.PerformanceProfile != PerformanceProfile.Compatibility && settings.HighSpeedGlPipeline)
+        {
+            // Disabling per-command GL pipe checksumming and enabling direct host memory mapping cuts CPU/GPU stall overhead.
+            features.Add("-GLPipeChecksum");
+            features.Add("GLDirectMem");
+        }
+        if (settings.UseLegacyHdaAudio)
+        {
+            // Switches guest sound card from VirtIO-snd to Intel HDA (fixes crackling/clipping on some HDMI & USB interfaces).
+            features.Add("-VirtioSndCard");
+        }
+        foreach (var feat in features)
+        {
+            args.Add("-feature");
+            args.Add(feat);
+        }
 
         var dnsServers = NormalizeDnsServers(settings.DnsServer);
         if (!string.IsNullOrWhiteSpace(dnsServers))
@@ -93,18 +119,23 @@ public sealed class EmulatorEngineService : IDisposable
         if (wipeData)
             args.Add("-wipe-data");
 
-        // Audio & Sound configuration
-        var audioBackend = (settings.AudioBackend ?? "auto").Trim();
-        if (!settings.EnableAudio || audioBackend.Equals("none", StringComparison.OrdinalIgnoreCase))
+        // Audio & Sound configuration (note: Android Emulator Windows builds ship 'winaudio' and 'dsound', not 'winwave')
+        var audioBackend = (settings.AudioBackend ?? "winaudio").Trim().ToLowerInvariant();
+        if (audioBackend == "winwave") audioBackend = "winaudio";
+
+        string? selectedQemuAudioDrv = null;
+        if (!settings.EnableAudio || audioBackend == "none")
         {
             args.Add("-no-audio");
+            selectedQemuAudioDrv = "none";
         }
         else
         {
-            if (!string.IsNullOrWhiteSpace(audioBackend) && !audioBackend.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            if (audioBackend is "winaudio" or "dsound")
             {
                 args.Add("-audio");
                 args.Add(audioBackend);
+                selectedQemuAudioDrv = audioBackend;
             }
 
             if (settings.AllowHostMicrophone)
@@ -129,6 +160,25 @@ public sealed class EmulatorEngineService : IDisposable
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(emuExe) ?? ""
             };
+
+            if (!string.IsNullOrWhiteSpace(selectedQemuAudioDrv))
+            {
+                psi.Environment["QEMU_AUDIO_DRV"] = selectedQemuAudioDrv;
+                psi.Environment["QEMU_AUDIO_OUT_DRV"] = selectedQemuAudioDrv;
+                psi.Environment["QEMU_AUDIO_IN_DRV"] = settings.AllowHostMicrophone ? selectedQemuAudioDrv : "none";
+            }
+
+            if (hasNvidia && settings.EnableCudaVideoDecoder && settings.PerformanceProfile != PerformanceProfile.Compatibility)
+            {
+                psi.Environment["ANDROID_EMU_MEDIA_DECODER_CUDA"] = "1";
+                psi.Environment["ANDROID_EMU_MEDIA_DECODER_CUDA_HEVC"] = "1";
+                psi.Environment["ANDROID_EMU_MEDIA_DECODER_CUDA_VPX"] = "1";
+            }
+
+            if (settings.EnableVulkan14 && settings.PerformanceProfile != PerformanceProfile.Compatibility)
+            {
+                psi.Environment["ANDROID_EMU_VK_ENABLE_1_4"] = "1";
+            }
 
             _emulatorLauncherProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
             _emulatorLauncherProcess.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Log($"[EMU] {e.Data}"); };
@@ -157,6 +207,17 @@ public sealed class EmulatorEngineService : IDisposable
             return false;
         }
 
+        // Apply Windows process priority to qemu once spawned so audio & vCPU threads don't starve
+        _ = Task.Run(async () =>
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                if (ApplyQemuProcessPriority(settings.ProcessPriority))
+                    break;
+                await Task.Delay(400);
+            }
+        });
+
         _bootCts?.Cancel();
         _bootCts = new CancellationTokenSource();
         var token = _bootCts.Token;
@@ -168,11 +229,8 @@ public sealed class EmulatorEngineService : IDisposable
             sw.Stop();
             if (ready)
             {
-                if (!string.IsNullOrWhiteSpace(dnsServers))
-                {
-                    // Disable opportunistic Private DNS (DoT) so Android doesn't bypass the custom -dns-server via IPv6 DoT.
-                    await RunAdbAsync($"-s {_currentSerial} shell settings put global private_dns_mode off", 4000);
-                }
+                ApplyQemuProcessPriority(settings.ProcessPriority);
+                await ApplyAndroidRuntimeTuningAsync(settings, dnsServers);
 
                 if (settings.EnableAudio)
                 {
@@ -186,7 +244,7 @@ public sealed class EmulatorEngineService : IDisposable
                 }
 
                 LastBootSeconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
-                Log($"[ENGINE] Android booted and ready in {LastBootSeconds:0.0}s ({_currentSerial}).");
+                Log($"[ENGINE] Android booted and ready in {LastBootSeconds:0.0}s ({_currentSerial}, {tunedCores} vCPUs, {vsyncHz}Hz, audio={audioBackend}{(settings.UseLegacyHdaAudio ? "/HDA" : "/virtio-snd")}).");
                 SetState(EngineState.Running, $"Ready ({LastBootSeconds:0.0}s)");
                 StartProcessMonitorLoop();
                 return true;
@@ -251,7 +309,70 @@ public sealed class EmulatorEngineService : IDisposable
         }
     }
 
-    public async Task<bool> DetectAlreadyRunningAsync(string sdkPath)
+    public bool ApplyQemuProcessPriority(string? priorityName)
+    {
+        var desired = (priorityName ?? "High").Trim().ToLowerInvariant() switch
+        {
+            "high" => ProcessPriorityClass.High,
+            "abovenormal" => ProcessPriorityClass.AboveNormal,
+            _ => ProcessPriorityClass.Normal
+        };
+
+        bool any = false;
+        foreach (var p in Process.GetProcessesByName("qemu-system-x86_64"))
+        {
+            try
+            {
+                if (p.PriorityClass != desired)
+                    p.PriorityClass = desired;
+                any = true;
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+        return any;
+    }
+
+    public async Task ApplyAndroidRuntimeTuningAsync(AppSettings settings, string? dnsServers = null)
+    {
+        var cmds = new List<string>();
+        if (!string.IsNullOrWhiteSpace(dnsServers))
+        {
+            // Disable opportunistic Private DNS (DoT) so Android doesn't bypass the custom -dns-server via IPv6 DoT.
+            cmds.Add("settings put global private_dns_mode off");
+        }
+
+        if (settings.DisableAndroidAnimations)
+        {
+            cmds.Add("settings put global window_animation_scale 0.0");
+            cmds.Add("settings put global transition_animation_scale 0.0");
+            cmds.Add("settings put global animator_duration_scale 0.0");
+        }
+
+        if (settings.DisableAndroidUiSounds)
+        {
+            // Rapid overlapping UI click sounds frequently clip through virtualized audio pipelines.
+            cmds.Add("settings put system sound_effects_enabled 0");
+            cmds.Add("settings put global lockscreen_sounds_enabled 0");
+            cmds.Add("settings put global charging_sounds_enabled 0");
+        }
+
+        cmds.Add("settings put global stay_on_while_plugged_in 7");
+
+        if (settings.EnableFixedPerformanceMode)
+        {
+            cmds.Add("cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true");
+        }
+
+        if (cmds.Count > 0)
+        {
+            var batch = string.Join("; ", cmds);
+            await RunAdbAsync($"-s {_currentSerial} shell \"{batch}\"", 6000);
+            Log("[TUNING] Applied Android runtime gaming & anti-clipping audio tweaks.");
+        }
+    }
+
+    public async Task<bool> DetectAlreadyRunningAsync(string sdkPath, string? priorityName = null)
     {
         _currentSdkPath = sdkPath;
         if (!IsQemuRunning()) return false;
@@ -260,6 +381,8 @@ public sealed class EmulatorEngineService : IDisposable
         if (!string.IsNullOrWhiteSpace(serial))
         {
             _currentSerial = serial;
+            if (!string.IsNullOrWhiteSpace(priorityName))
+                ApplyQemuProcessPriority(priorityName);
             SetState(EngineState.Running, $"Connected ({_currentSerial})");
             StartProcessMonitorLoop();
             return true;

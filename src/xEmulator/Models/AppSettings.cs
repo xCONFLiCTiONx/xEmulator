@@ -19,31 +19,54 @@ public enum ScrollWheelMode
     PinchZoom
 }
 
+public enum PerformanceProfile
+{
+    UltraGaming,
+    Balanced,
+    Compatibility
+}
+
 public sealed class AppSettings
 {
+    public int SettingsSchemaVersion { get; set; } = 2;
+
     public string AndroidSdkPath { get; set; } = string.Empty;
     public string AvdName { get; set; } = "xEmulator_Gaming";
     public DisplayModePreference DefaultDisplayMode { get; set; } = DisplayModePreference.TrueFullscreen;
     public int TargetMonitorIndex { get; set; } = 0;
 
-    // Performance tuning (optimized for AMD Ryzen + NVIDIA GPU)
+    // Out-of-the-Box Auto-Setup
+    public bool AutoSetupOnStartup { get; set; } = true;
+    public bool PreferStandard4KbImage { get; set; } = true;
+
+    // Performance tuning (auto-tuned for host CPU cores + discrete GPU + WHPX)
+    public PerformanceProfile PerformanceProfile { get; set; } = PerformanceProfile.UltraGaming;
     public int CpuCores { get; set; } = 4;
     public int RamMb { get; set; } = 4096;
     public int DiskGb { get; set; } = 32;
     public string ResolutionPreset { get; set; } = "1920x1080";
     public string Orientation { get; set; } = "landscape";
     public string GpuMode { get; set; } = "host";
+    public string VsyncRate { get; set; } = "auto";
+    public string ProcessPriority { get; set; } = "High";
+    public bool HighSpeedGlPipeline { get; set; } = true;
+    public bool EnableCudaVideoDecoder { get; set; } = true;
+    public bool EnableVulkan14 { get; set; } = true;
+    public bool DisableAndroidAnimations { get; set; } = true;
+    public bool EnableFixedPerformanceMode { get; set; } = true;
     public string DnsServer { get; set; } = string.Empty;
     public bool UseQuickBoot { get; set; } = true;
     public bool SaveSnapshotOnExit { get; set; } = true;
     public bool HideSideToolbar { get; set; } = true;
     public bool ShowFloatingHud { get; set; } = true;
 
-    // Audio & Sound
+    // Audio & Sound (anti-clipping tuned defaults)
     public bool EnableAudio { get; set; } = true;
-    public string AudioBackend { get; set; } = "auto";
+    public string AudioBackend { get; set; } = "winaudio";
+    public bool UseLegacyHdaAudio { get; set; } = false;
+    public bool DisableAndroidUiSounds { get; set; } = true;
     public bool AllowHostMicrophone { get; set; } = false;
-    public int DefaultMediaVolume { get; set; } = 80;
+    public int DefaultMediaVolume { get; set; } = 70;
     public bool StartMuted { get; set; } = false;
 
     // Mouse-as-Thumbs ergonomics

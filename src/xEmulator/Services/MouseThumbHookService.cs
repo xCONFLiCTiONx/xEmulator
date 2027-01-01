@@ -66,7 +66,7 @@ public sealed class MouseThumbHookService : IDisposable
     {
         if (nCode >= 0 && (wParam == (IntPtr)Win32Native.WM_KEYDOWN || wParam == (IntPtr)Win32Native.WM_SYSKEYDOWN))
         {
-            if (_engine.State == EngineState.Running && _viewport.IsEmulatorFocused())
+            if (_engine.State == EngineState.Running && _viewport.IsEmulatorFocusedCached)
             {
                 var info = Marshal.PtrToStructure<Win32Native.KBDLLHOOKSTRUCT>(lParam);
                 var key = KeyInterop.KeyFromVirtualKey((int)info.vkCode);
@@ -106,7 +106,7 @@ public sealed class MouseThumbHookService : IDisposable
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _engine.State == EngineState.Running && _viewport.IsEmulatorFocused())
+        if (nCode >= 0 && _engine.State == EngineState.Running && _viewport.IsEmulatorFocusedCached)
         {
             var settings = _getSettings();
             int msg = wParam.ToInt32();

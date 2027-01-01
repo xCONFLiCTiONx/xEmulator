@@ -54,6 +54,38 @@ public sealed class SettingsService
             settings.KeymapProfiles.Add(new KeymapProfile());
         }
 
+        // One-time migration to schema v2 (gaming performance + anti-clipping audio defaults)
+        if (settings.SettingsSchemaVersion < 2)
+        {
+            if (string.IsNullOrWhiteSpace(settings.AudioBackend) ||
+                settings.AudioBackend.Equals("winwave", StringComparison.OrdinalIgnoreCase) ||
+                settings.AudioBackend.Equals("dsound", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.AudioBackend = "winaudio";
+            }
+
+            if (settings.DefaultMediaVolume > 75)
+                settings.DefaultMediaVolume = 70;
+
+            settings.AutoSetupOnStartup = true;
+            settings.PreferStandard4KbImage = true;
+            settings.HighSpeedGlPipeline = true;
+            settings.EnableCudaVideoDecoder = true;
+            settings.EnableVulkan14 = true;
+            settings.DisableAndroidAnimations = true;
+            settings.EnableFixedPerformanceMode = true;
+            settings.DisableAndroidUiSounds = true;
+            settings.ProcessPriority = "High";
+            settings.VsyncRate = "auto";
+            settings.PerformanceProfile = PerformanceProfile.UltraGaming;
+            settings.SettingsSchemaVersion = 2;
+            try { Save(settings); } catch { }
+        }
+        else if (string.Equals(settings.AudioBackend, "winwave", StringComparison.OrdinalIgnoreCase))
+        {
+            settings.AudioBackend = "winaudio";
+        }
+
         return settings;
     }
 

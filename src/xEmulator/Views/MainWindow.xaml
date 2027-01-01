@@ -176,6 +176,27 @@
                         </Grid>
                     </Border>
 
+                    <!-- Auto-Setup Progress Banner (shown automatically on first run when SDK components are missing/installing) -->
+                    <Border x:Name="AutoSetupBanner" Background="#1A1A1E" BorderBrush="#F38020" BorderThickness="1.2"
+                            CornerRadius="12" Padding="14,12" Margin="0,0,0,14" Visibility="Collapsed">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="AUTOMATIC OUT-OF-THE-BOX SETUP" FontSize="10" FontWeight="Bold" Foreground="#F38020" />
+                                    <TextBlock x:Name="AutoSetupStageText" Text="Preparing Android gaming environment..." FontSize="13.5" FontWeight="SemiBold" Foreground="#F4F4F5" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <Button x:Name="AutoSetupCancelBtn" Grid.Column="1" Content="Cancel" Click="CancelSdkSetup_Click"
+                                        Style="{StaticResource DangerButton}" Padding="10,4" FontSize="12" VerticalAlignment="Center" />
+                            </Grid>
+                            <ProgressBar x:Name="AutoSetupProgressBar" Minimum="0" Maximum="100" Value="0" Height="8" Margin="0,2,0,6" />
+                            <TextBlock x:Name="AutoSetupDetailText" Text="Checking components..." FontSize="11.5" Foreground="#A1A1AA" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Dedicated Gaming AVD Creation Banner (shown when AVD has not been created yet) -->
                     <Border x:Name="AvdMissingBanner" Background="#2B1B0E" BorderBrush="#F38020" BorderThickness="1"
                             CornerRadius="12" Padding="14,12" Margin="0,0,0,14" Visibility="Collapsed">
@@ -476,15 +497,18 @@
                                 <TextBlock Text="DETECTED SYSTEM" Style="{StaticResource SectionHeader}" Margin="0,0,0,8" />
                                 <TextBlock x:Name="HwCpuText" Text="CPU: Detecting..." Foreground="#F4F4F5" FontSize="13" Margin="0,0,0,4" />
                                 <TextBlock x:Name="HwGpuText" Text="GPU: Detecting..." Foreground="#F4F4F5" FontSize="13" Margin="0,0,0,4" />
+                                <TextBlock x:Name="HwDisplayText" Text="Display: Detecting..." Foreground="#A1A1AA" FontSize="12.5" Margin="0,0,0,4" />
                                 <TextBlock x:Name="HwRamText" Text="RAM: Detecting..." Foreground="#A1A1AA" FontSize="12.5" Margin="0,0,0,4" />
                                 <TextBlock x:Name="HwAccelText" Text="Hypervisor: Checking..." Foreground="#22C55E" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4" />
-                                <TextBlock x:Name="HwNvidiaPinText" Text="NVIDIA High-Performance Pin: Checking..." Foreground="#FAAD3F" FontSize="12.5" />
+                                <TextBlock x:Name="HwNvidiaPinText" Text="High-Performance GPU Pin: Checking..." Foreground="#A1A1AA" FontSize="12.5" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <Button Content="Pin NVIDIA High-Perf GPU" Click="ApplyNvidiaPin_Click"
-                                        Style="{StaticResource PrimaryButton}" Margin="0,0,0,8" />
+                                <Button x:Name="PinGpuBtn" Content="Pin High-Perf GPU" Click="ApplyNvidiaPin_Click"
+                                        Style="{StaticResource DarkButton}" Margin="0,0,0,8" />
                                 <Button Content="Re-Check Hardware" Click="RefreshHardware_Click"
-                                        Style="{StaticResource DarkButton}" />
+                                        Style="{StaticResource DarkButton}" Margin="0,0,0,8" />
+                                <Button x:Name="EnableWhpxEngineBtn" Content="Enable WHPX" Click="EnableWhpx_Click"
+                                        Style="{StaticResource PrimaryButton}" Visibility="Collapsed" />
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -500,12 +524,52 @@
                                 <StackPanel>
                                     <TextBlock Text="DEDICATED GAMING AVD CONTAINER" Style="{StaticResource SectionHeader}" />
                                     <TextBlock x:Name="AvdPathText" Text="C:\Users\...\xEmulator_Gaming.avd" FontSize="11.5" Foreground="#71717A" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="AvdImageNoteText" Text="" FontSize="11.5" Foreground="#FAAD3F" Margin="0,2,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Border x:Name="AvdStatusBadge" Background="#2B1B0E" CornerRadius="999" Padding="10,4" Margin="0,0,8,0">
                                         <TextBlock x:Name="AvdStatusText" Text="Not Created" FontSize="11" FontWeight="SemiBold" Foreground="#FAAD3F" />
                                     </Border>
                                     <Button x:Name="OpenAvdFolderBtn" Content="Open Folder" Click="OpenAvdFolder_Click" Style="{StaticResource DarkButton}" Padding="10,4" FontSize="12" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Performance Profile" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="PerfProfileCombo" SelectionChanged="PerfProfileCombo_SelectionChanged">
+                                        <ComboBoxItem Content="UltraGaming" />
+                                        <ComboBoxItem Content="Balanced" />
+                                        <ComboBoxItem Content="Compatibility" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Target Refresh Rate (Hz)" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="VsyncRateCombo" ToolTip="Auto matches your monitor's refresh rate (60–144 Hz).">
+                                        <ComboBoxItem Content="auto" />
+                                        <ComboBoxItem Content="60" />
+                                        <ComboBoxItem Content="90" />
+                                        <ComboBoxItem Content="120" />
+                                        <ComboBoxItem Content="144" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Text="Windows Process Priority" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="ProcessPriorityCombo" ToolTip="High keeps emulator CPU and audio threads from starving behind background apps.">
+                                        <ComboBoxItem Content="High" />
+                                        <ComboBoxItem Content="AboveNormal" />
+                                        <ComboBoxItem Content="Normal" />
+                                    </ComboBox>
                                 </StackPanel>
                             </Grid>
 
@@ -534,7 +598,7 @@
                                 </StackPanel>
                             </Grid>
 
-                            <Grid Margin="0,0,0,12">
+                            <Grid Margin="0,0,0,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="16" />
@@ -543,12 +607,13 @@
 
                                 <StackPanel Grid.Column="0">
                                     <TextBlock x:Name="CpuCoresLabel" Text="CPU Cores: 4" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
-                                    <Slider x:Name="CpuCoresSlider" Minimum="2" Maximum="8" TickFrequency="1" IsSnapToTickEnabled="True" Value="4" ValueChanged="PerfSlider_ValueChanged" />
+                                    <Slider x:Name="CpuCoresSlider" Minimum="2" Maximum="12" TickFrequency="1" IsSnapToTickEnabled="True" Value="4" ValueChanged="PerfSlider_ValueChanged" />
+                                    <TextBlock x:Name="CpuOvercommitNote" Text="" FontSize="11" Foreground="#FAAD3F" Margin="0,2,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="2">
                                     <TextBlock x:Name="RamLabel" Text="RAM Allocation: 4096 MB" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
-                                    <Slider x:Name="RamSlider" Minimum="2048" Maximum="8192" TickFrequency="1024" IsSnapToTickEnabled="True" Value="4096" ValueChanged="PerfSlider_ValueChanged" />
+                                    <Slider x:Name="RamSlider" Minimum="2048" Maximum="12288" TickFrequency="1024" IsSnapToTickEnabled="True" Value="4096" ValueChanged="PerfSlider_ValueChanged" />
                                 </StackPanel>
                             </Grid>
 
@@ -569,15 +634,21 @@
 
                                 <StackPanel Grid.Column="2">
                                     <TextBlock x:Name="DiskLabel" Text="Game Storage Partition: 32 GB" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
-                                    <Slider x:Name="DiskSlider" Minimum="16" Maximum="64" TickFrequency="8" IsSnapToTickEnabled="True" Value="32" ValueChanged="PerfSlider_ValueChanged" />
+                                    <Slider x:Name="DiskSlider" Minimum="16" Maximum="128" TickFrequency="8" IsSnapToTickEnabled="True" Value="32" ValueChanged="PerfSlider_ValueChanged" />
                                 </StackPanel>
                             </Grid>
 
+                            <CheckBox x:Name="HighSpeedGlCheck" Content="High-speed GL pipeline (disable per-command checksumming, enable direct host memory)" Margin="0,0,0,8" />
+                            <CheckBox x:Name="CudaDecodeCheck" Content="CUDA hardware video decoding (NVIDIA GPUs)" Margin="0,0,0,8" />
+                            <CheckBox x:Name="Vulkan14Check" Content="Enable Vulkan 1.4 host acceleration (modern discrete GPUs)" Margin="0,0,0,8" />
+                            <CheckBox x:Name="DisableAnimCheck" Content="Instant zero-delay Android UI animations (makes menus and launches feel snappy)" Margin="0,0,0,8" />
+                            <CheckBox x:Name="FixedPerfModeCheck" Content="Android Fixed Performance Mode (reduce guest power throttling)" Margin="0,0,0,8" />
                             <CheckBox x:Name="QuickBootCheck" Content="Enable Instant Quick Boot (resumes in 2–4 seconds from saved state)" Margin="0,0,0,8" />
                             <CheckBox x:Name="SaveOnExitCheck" Content="Automatically save Quick Boot snapshot when stopping engine" Margin="0,0,0,16" />
 
                             <WrapPanel Orientation="Horizontal">
                                 <Button x:Name="CreateUpdateAvdBtn" Content="Create Gaming AVD" Click="CreateOrUpdateAvd_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" />
+                                <Button Content="Apply Recommended Tuning" Click="ApplyRecommendedTuning_Click" Style="{StaticResource SuccessButton}" Margin="0,0,8,6" />
                                 <Button Content="Save Snapshot Now" Click="SaveSnapshot_Click" Style="{StaticResource AccentTintedButton}" Margin="0,0,8,6" />
                                 <Button Content="Cold Boot Engine" Click="ColdBoot_Click" Style="{StaticResource DarkButton}" Margin="0,0,8,6" />
                                 <Button x:Name="DeleteAvdBtn" Content="Delete AVD" Click="DeleteAvd_Click" Style="{StaticResource DangerButton}" Margin="0,0,8,6" Visibility="Collapsed" />
@@ -588,13 +659,27 @@
                     <!-- Audio & Sound Card -->
                     <Border Style="{StaticResource BentoCard}" Margin="0,16,0,0">
                         <StackPanel>
-                            <TextBlock Text="AUDIO &amp; SOUND" Style="{StaticResource SectionHeader}" Margin="0,0,0,12" />
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="AUDIO &amp; SOUND (ANTI-CLIPPING TUNED)" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock x:Name="HwAudioDeviceText" Text="Windows Output: Detecting..." FontSize="12" Foreground="#A1A1AA" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Windows Sound (48kHz)" Click="OpenSoundPanel_Click"
+                                        Style="{StaticResource DarkButton}" Padding="10,5" FontSize="12" VerticalAlignment="Center"
+                                        ToolTip="Open Windows Sound Control Panel to match Default Format to 24-bit / 48000 Hz and disable enhancements if your audio driver clips." />
+                            </Grid>
 
-                            <CheckBox x:Name="EnableAudioCheck" Content="Enable emulator audio output (speakers / headphones)" Margin="0,0,0,10" />
-                            <CheckBox x:Name="AllowHostMicCheck" Content="Allow host microphone input (-allow-host-audio)" Margin="0,0,0,10" />
+                            <CheckBox x:Name="EnableAudioCheck" Content="Enable emulator audio output (speakers / headphones)" Margin="0,0,0,8" />
+                            <CheckBox x:Name="LegacyHdaAudioCheck" Content="Compatibility Audio Mode (Intel HDA instead of VirtIO-snd — fixes HDMI / USB interface crackling)" Margin="0,0,0,8" />
+                            <CheckBox x:Name="DisableUiSoundsCheck" Content="Disable Android touch &amp; lockscreen UI sounds (prevents rapid-tap clipping)" Margin="0,0,0,8" />
+                            <CheckBox x:Name="AllowHostMicCheck" Content="Allow host microphone input (-allow-host-audio)" Margin="0,0,0,8" />
                             <CheckBox x:Name="StartMutedCheck" Content="Start emulator muted" Margin="0,0,0,14" />
 
-                            <Grid Margin="0,0,0,14">
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="16" />
@@ -603,22 +688,26 @@
 
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="Windows Audio Backend" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
-                                    <ComboBox x:Name="AudioBackendCombo" ToolTip="Leave on 'auto' unless you experience crackling or silent output; try 'winaudio' or 'dsound' if needed.">
-                                        <ComboBoxItem Content="auto" />
+                                    <ComboBox x:Name="AudioBackendCombo" ToolTip="Use 'winaudio' (recommended native Windows backend). Switch to 'dsound' only if needed.">
                                         <ComboBoxItem Content="winaudio" />
+                                        <ComboBoxItem Content="auto" />
                                         <ComboBoxItem Content="dsound" />
-                                        <ComboBoxItem Content="winwave" />
+                                        <ComboBoxItem Content="none" />
                                     </ComboBox>
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="2">
-                                    <TextBlock x:Name="VolumeLabel" Text="Game Media Volume: 80%" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
-                                    <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="80" ValueChanged="VolumeSlider_ValueChanged" />
+                                    <TextBlock x:Name="VolumeLabel" Text="Game Media Volume: 70%" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
+                                    <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="70" ValueChanged="VolumeSlider_ValueChanged" />
                                 </StackPanel>
                             </Grid>
 
+                            <TextBlock Text="Tip: If audio still crackles on HDMI or USB interfaces, set your output device in Windows Sound to 24-bit 48000 Hz, turn off Enhancements/Spatial Sound, and try enabling Compatibility Audio Mode (Intel HDA) above."
+                                       FontSize="11.5" Foreground="#71717A" TextWrapping="Wrap" Margin="0,0,0,12" />
+
                             <WrapPanel Orientation="Horizontal">
                                 <Button Content="Save Audio Settings" Click="SaveAudioSettings_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" />
+                                <Button Content="Anti-Clipping Preset" Click="ApplyAntiClippingPreset_Click" Style="{StaticResource SuccessButton}" Margin="0,0,8,6" ToolTip="Sets winaudio backend, 70% headroom volume, disables Android UI sounds, and disables host mic capture." />
                                 <Button x:Name="ApplyVolumeNowBtn" Content="Apply Volume Now" Click="ApplyVolumeNow_Click" Style="{StaticResource AccentTintedButton}" Margin="0,0,8,6" ToolTip="Apply the selected media volume immediately to the running emulator" />
                                 <Button x:Name="ToggleMuteBtn" Content="Mute Sound" Click="ToggleMute_Click" Style="{StaticResource DarkButton}" Margin="0,0,8,6" ToolTip="Mute or unmute the running emulator" />
                             </WrapPanel>
@@ -632,6 +721,53 @@
                 <StackPanel>
                     <TextBlock Text="SETTINGS &amp; ENGINE CONSOLE" Style="{StaticResource SectionHeader}" />
                     <TextBlock Text="SDK Paths, Display &amp; Diagnostics" FontSize="22" FontWeight="Bold" Foreground="#F4F4F5" Margin="0,3,0,14" />
+
+                    <!-- Out-of-the-Box SDK Setup & Updates Card -->
+                    <Border Style="{StaticResource BentoCard}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="OUT-OF-THE-BOX SDK SETUP &amp; UPDATES" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock Text="Automatically downloads and installs Google's official Android Emulator, ADB, and Play Store system image (no Android Studio or Java required)."
+                                               FontSize="12" Foreground="#A1A1AA" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Border x:Name="SetupSummaryBadge" Grid.Column="1" Background="#222227" CornerRadius="999" Padding="10,4" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <TextBlock x:Name="SetupSummaryText" Text="Checking..." FontSize="11" FontWeight="SemiBold" Foreground="#A1A1AA" />
+                                </Border>
+                            </Grid>
+
+                            <Border Background="#121214" BorderBrush="#2C2C33" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock x:Name="SetupPtText" Text="• Platform-Tools (ADB): Checking..." FontSize="12.5" Foreground="#F4F4F5" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="SetupEmuText" Text="• Android Emulator: Checking..." FontSize="12.5" Foreground="#F4F4F5" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="SetupImgText" Text="• Play Store Image (x86_64): Checking..." FontSize="12.5" Foreground="#F4F4F5" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="SetupAvdText" Text="• Gaming AVD Container: Checking..." FontSize="12.5" Foreground="#F4F4F5" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="SetupWhpxText" Text="• WHPX Hypervisor: Checking..." FontSize="12.5" Foreground="#F4F4F5" />
+                                </StackPanel>
+                            </Border>
+
+                            <CheckBox x:Name="AutoSetupOnStartupCheck" Content="Automatically download &amp; install missing components on startup" Margin="0,0,0,8" />
+                            <CheckBox x:Name="PreferStandard4KbCheck" Content="Prefer standard 4KB Play Store image (recommended over 16KB preview for game compatibility)" Margin="0,0,0,12" />
+
+                            <StackPanel x:Name="SettingsSetupProgressPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                                <TextBlock x:Name="SettingsSetupStageText" Text="Working..." FontSize="12.5" FontWeight="SemiBold" Foreground="#FAAD3F" Margin="0,0,0,4" />
+                                <ProgressBar x:Name="SettingsSetupProgressBar" Minimum="0" Maximum="100" Value="0" Height="8" Margin="0,0,0,4" />
+                                <TextBlock x:Name="SettingsSetupDetailText" Text="" FontSize="11.5" Foreground="#A1A1AA" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <Button x:Name="SetupInstallBtn" Content="Auto-Setup / Install Missing" Click="RunSdkSetup_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" />
+                                <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckSdkUpdates_Click" Style="{StaticResource DarkButton}" Margin="0,0,8,6" />
+                                <Button x:Name="SwitchTo4KbBtn" Content="Switch AVD to 4KB Image" Click="SwitchAvdTo4Kb_Click" Style="{StaticResource AccentTintedButton}" Margin="0,0,8,6" Visibility="Collapsed" />
+                                <Button x:Name="EnableWhpxSettingsBtn" Content="Enable WHPX" Click="EnableWhpx_Click" Style="{StaticResource AccentTintedButton}" Margin="0,0,8,6" Visibility="Collapsed" />
+                                <Button x:Name="SettingsSetupCancelBtn" Content="Cancel" Click="CancelSdkSetup_Click" Style="{StaticResource DangerButton}" Margin="0,0,8,6" Visibility="Collapsed" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
 
                     <Border Style="{StaticResource BentoCard}" Margin="0,0,0,16">
                         <StackPanel>
@@ -707,7 +843,7 @@
                     <TextBlock x:Name="FooterStatusText"
                                Text="Ready • F11: True Fullscreen ↔ Maximized Window • F9: Toggle Two-Thumb Keymap • Drag &amp; drop .apk to install"
                                FontSize="11.5" Foreground="#A1A1AA" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1" Text="xEmulator v1.0" FontSize="11.5" Foreground="#71717A" Margin="14,0,0,0" />
+                    <TextBlock Grid.Column="1" Text="xEmulator v1.1" FontSize="11.5" Foreground="#71717A" Margin="14,0,0,0" />
                 </Grid>
             </Border>
         </Grid>
