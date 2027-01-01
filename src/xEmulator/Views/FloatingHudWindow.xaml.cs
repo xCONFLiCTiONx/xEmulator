@@ -20,6 +20,7 @@ public partial class FloatingHudWindow : Window
     public event Action? RecentsRequested;
     public event Action? ToggleFullscreenRequested;
     public event Action? ToggleKeymapRequested;
+    public event Action? ToggleGamepadRequested;
     public event Action? VolDownRequested;
     public event Action? VolUpRequested;
     public event Action? MuteRequested;
@@ -226,6 +227,16 @@ public partial class FloatingHudWindow : Window
         });
     }
 
+    public void UpdateGamepadBadge(bool enabled, bool connected)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            GamepadBtn.Content = !enabled ? "Pad: OFF" : (connected ? "Pad: LIVE" : "Pad: ON");
+            GamepadBtn.Style = (Style)FindResource(enabled && connected ? "SuccessButton" : (enabled ? "AccentTintedButton" : "DarkButton"));
+            PositionOnMonitor(_monitorIndex);
+        });
+    }
+
     public void ExpandTemporarily()
     {
         Dispatcher.Invoke(() =>
@@ -270,6 +281,7 @@ public partial class FloatingHudWindow : Window
     private void Recents_Click(object sender, RoutedEventArgs e) => RecentsRequested?.Invoke();
     private void ToggleFullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreenRequested?.Invoke();
     private void ToggleKeymap_Click(object sender, RoutedEventArgs e) => ToggleKeymapRequested?.Invoke();
+    private void ToggleGamepad_Click(object sender, RoutedEventArgs e) => ToggleGamepadRequested?.Invoke();
     private void VolDown_Click(object sender, RoutedEventArgs e) => VolDownRequested?.Invoke();
     private void VolUp_Click(object sender, RoutedEventArgs e) => VolUpRequested?.Invoke();
     private void Mute_Click(object sender, RoutedEventArgs e) => MuteRequested?.Invoke();

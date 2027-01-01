@@ -24,6 +24,7 @@ public sealed class EmulatorEngineService : IDisposable
 
     public EngineState State { get; private set; } = EngineState.Stopped;
     public string ActiveSerial => _currentSerial;
+    public string AdbExecutablePath => _sdkService.GetAdbExe(_currentSdkPath);
     public double LastBootSeconds { get; private set; }
     public int ScreenWidth => _screenWidth;
     public int ScreenHeight => _screenHeight;

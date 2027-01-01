@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly GameLibraryService _libraryService;
     private readonly ViewportControllerService _viewport = new();
     private readonly MouseThumbHookService _inputHook;
+    private readonly XboxControllerService _xboxController;
     private readonly FloatingHudWindow _hud = new();
     private readonly DispatcherTimer _hudVisibilityTimer;
     private readonly DispatcherTimer _hudPostFocusTimer;
@@ -34,6 +35,12 @@ public partial class MainWindow : Window
         _engine = new EmulatorEngineService(_sdkService);
         _libraryService = new GameLibraryService(_engine);
         _inputHook = new MouseThumbHookService(_viewport, _engine, () => _settings);
+        _xboxController = new XboxControllerService(_viewport, _engine, () => _settings);
+        _xboxController.Log += AppendLog;
+        _xboxController.StatusChanged += (connected, slot, padActive) =>
+        {
+            Dispatcher.BeginInvoke(() => UpdateXboxStatusUi(connected, slot, padActive));
+        };
 
         GamesItemsControl.ItemsSource = _filteredGames;
 
@@ -118,6 +125,14 @@ public partial class MainWindow : Window
         _hud.RecentsRequested += () => _ = _engine.SendRecentsAsync();
         _hud.ToggleFullscreenRequested += () => _viewport.ToggleDisplayMode(_settings.TargetMonitorIndex);
         _hud.ToggleKeymapRequested += ToggleKeymapOverlay;
+        _hud.ToggleGamepadRequested += () =>
+        {
+            _settings.EnableXboxController = !_settings.EnableXboxController;
+            EnableXboxCheck.IsChecked = _settings.EnableXboxController;
+            _settingsService.Save(_settings);
+            _hud.UpdateGamepadBadge(_settings.EnableXboxController, _xboxController.IsControllerConnected);
+            SetFooter(_settings.EnableXboxController ? "Xbox Controller passthrough ENABLED" : "Xbox Controller passthrough DISABLED");
+        };
         _hud.VolDownRequested += () => _ = _engine.SendVolumeDownAsync();
         _hud.VolUpRequested += () => _ = _engine.SendVolumeUpAsync();
         _hud.MuteRequested += () => _ = _engine.ToggleMuteAsync(_settings.DefaultMediaVolume);
@@ -155,6 +170,7 @@ public partial class MainWindow : Window
         _windowReadyForPersistence = true;
         SaveWindowPlacement();
         _inputHook.Start();
+        _xboxController.Start();
         _hudVisibilityTimer.Start();
 
         await RefreshHardwareAsync();
@@ -196,6 +212,7 @@ public partial class MainWindow : Window
         _hudVisibilityTimer.Stop();
         _hudPostFocusTimer.Stop();
         _inputHook.Dispose();
+        _xboxController.Dispose();
         _hud.DetachOwner();
         _hud.Close();
         _viewport.Dispose();
@@ -247,6 +264,13 @@ public partial class MainWindow : Window
             UpdateModeButtonsVisual(_settings.DefaultDisplayMode);
 
             // Controls
+            EnableXboxCheck.IsChecked = _settings.EnableXboxController;
+            XboxFocusOnlyCheck.IsChecked = _settings.XboxOnlyWhenFocused;
+            XboxRumbleCheck.IsChecked = _settings.XboxRumbleOnConnect;
+            XboxDeadzoneSlider.Value = Math.Clamp(_settings.XboxStickDeadzonePercent, 5, 35);
+            XboxDeadzoneLabel.Text = $"Analog Stick Deadzone: {(int)XboxDeadzoneSlider.Value}%";
+            UpdateXboxStatusUi(_xboxController.IsControllerConnected, _xboxController.ConnectedSlot, _xboxController.IsVirtualPadActive);
+
             EnableMouseHelperCheck.IsChecked = _settings.EnableMouseThumbHelper;
             MouseBackBtnCheck.IsChecked = _settings.MouseXButton1AsBack;
             MouseForwardBtnCheck.IsChecked = _settings.MouseXButton2AsHome;
@@ -703,6 +727,62 @@ public partial class MainWindow : Window
         _settingsService.Save(_settings);
         _hud.UpdateBadges(_viewport.IsTrueFullscreen, _settings.EnableKeymapOverlay);
         SetFooter("Mouse-as-Thumbs & control preferences saved.");
+    }
+
+    private void XboxDeadzoneSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_isLoadingUi && XboxDeadzoneLabel != null)
+            XboxDeadzoneLabel.Text = $"Analog Stick Deadzone: {(int)XboxDeadzoneSlider.Value}%";
+    }
+
+    private void SaveXboxSettings_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.EnableXboxController = EnableXboxCheck.IsChecked == true;
+        _settings.XboxOnlyWhenFocused = XboxFocusOnlyCheck.IsChecked == true;
+        _settings.XboxRumbleOnConnect = XboxRumbleCheck.IsChecked == true;
+        _settings.XboxStickDeadzonePercent = (int)XboxDeadzoneSlider.Value;
+        _settingsService.Save(_settings);
+        _hud.UpdateGamepadBadge(_settings.EnableXboxController, _xboxController.IsControllerConnected);
+        SetFooter("Xbox Controller settings saved.");
+    }
+
+    private void ReconnectXboxPad_Click(object sender, RoutedEventArgs e)
+    {
+        _xboxController.ReconnectVirtualPad();
+        SetFooter("Reconnecting virtual Xbox controller in Android...");
+    }
+
+    private async void TestXboxRumble_Click(object sender, RoutedEventArgs e)
+    {
+        bool ok = await _xboxController.TestRumbleAsync();
+        SetFooter(ok ? "Sent rumble pulse to Xbox controller." : "No Xbox controller detected on Windows (turn it on or plug it in).");
+    }
+
+    private void UpdateXboxStatusUi(bool connected, int slot, bool padActive)
+    {
+        _hud.UpdateGamepadBadge(_settings.EnableXboxController, connected);
+        if (XboxStatusText == null || XboxStatusBadge == null) return;
+
+        string text, bgHex, fgHex;
+        if (connected && padActive)
+        {
+            text = $"Player {slot + 1} Connected — Active in Android";
+            bgHex = "#0E2918"; fgHex = "#22C55E";
+        }
+        else if (connected)
+        {
+            text = $"Player {slot + 1} Connected (Waiting for Engine)";
+            bgHex = "#2B1B0E"; fgHex = "#FAAD3F";
+        }
+        else
+        {
+            text = "No Xbox Controller Detected";
+            bgHex = "#222227"; fgHex = "#A1A1AA";
+        }
+
+        XboxStatusText.Text = text;
+        XboxStatusBadge.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(bgHex));
+        XboxStatusText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(fgHex));
     }
 
     private void AddBinding_Click(object sender, RoutedEventArgs e)

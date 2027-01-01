@@ -55,6 +55,12 @@ public sealed class AppSettings
     public bool EnableKeymapOverlay { get; set; } = false;
     public string ActiveKeymapProfile { get; set; } = "Default Two-Thumb (WASD + Space)";
 
+    // Native Xbox Controller (Windows XInput -> Android uinput virtual Xbox One S pad)
+    public bool EnableXboxController { get; set; } = true;
+    public bool XboxOnlyWhenFocused { get; set; } = true;
+    public int XboxStickDeadzonePercent { get; set; } = 15;
+    public bool XboxRumbleOnConnect { get; set; } = true;
+
     // Favorites & hidden packages
     public List<string> FavoritePackages { get; set; } = new();
     public List<string> CustomGamePackages { get; set; } = new();

@@ -79,7 +79,7 @@
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                                   StrokeThickness="1.6" Fill="Transparent"
                                   Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0" />
-                            <TextBlock Text="Mouse &amp; Controls" VerticalAlignment="Center" />
+                            <TextBlock Text="Controls &amp; Gamepad" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
 
@@ -312,8 +312,43 @@
             <!-- VIEW 2: MOUSE & CONTROLS -->
             <ScrollViewer x:Name="ViewControls" Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="24,20" Visibility="Collapsed">
                 <StackPanel>
-                    <TextBlock Text="MOUSE-AS-THUMBS &amp; CONTROLS" Style="{StaticResource SectionHeader}" />
-                    <TextBlock Text="Play Android Games Comfortably with Mouse" FontSize="22" FontWeight="Bold" Foreground="#F4F4F5" Margin="0,3,0,14" />
+                    <TextBlock Text="CONTROLS, XBOX GAMEPAD &amp; MOUSE-AS-THUMBS" Style="{StaticResource SectionHeader}" />
+                    <TextBlock Text="Play Android Games with Xbox Controller or Mouse" FontSize="22" FontWeight="Bold" Foreground="#F4F4F5" Margin="0,3,0,14" />
+
+                    <!-- Native Xbox Controller Bento Card -->
+                    <Border Style="{StaticResource BentoCard}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="XBOX CONTROLLER (NATIVE ANDROID GAMEPAD)" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock Text="Registers a native Xbox One S controller (125 Hz, full analog sticks, triggers, D-Pad &amp; all buttons) inside Android automatically."
+                                               Foreground="#A1A1AA" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Border x:Name="XboxStatusBadge" Grid.Column="1" Background="#222227" CornerRadius="999" Padding="10,4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="XboxStatusText" Text="No Controller Detected" FontSize="11" FontWeight="SemiBold" Foreground="#A1A1AA" />
+                                </Border>
+                            </Grid>
+
+                            <CheckBox x:Name="EnableXboxCheck" Content="Enable Xbox Controller passthrough (XInput → Android Virtual Xbox One Pad)" Margin="0,4,0,8" />
+                            <CheckBox x:Name="XboxFocusOnlyCheck" Content="Only forward controller input while emulator window is focused" Margin="0,0,0,8" />
+                            <CheckBox x:Name="XboxRumbleCheck" Content="Vibrate controller briefly when connected" Margin="0,0,0,12" />
+
+                            <StackPanel Width="320" HorizontalAlignment="Left" Margin="0,0,0,14">
+                                <TextBlock x:Name="XboxDeadzoneLabel" Text="Analog Stick Deadzone: 15%" Foreground="#A1A1AA" FontSize="12" Margin="0,0,0,4" />
+                                <Slider x:Name="XboxDeadzoneSlider" Minimum="5" Maximum="35" TickFrequency="1" IsSnapToTickEnabled="True" Value="15" ValueChanged="XboxDeadzoneSlider_ValueChanged" />
+                            </StackPanel>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Content="Save Controller Settings" Click="SaveXboxSettings_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" />
+                                <Button Content="Reconnect Virtual Pad" Click="ReconnectXboxPad_Click" Style="{StaticResource AccentTintedButton}" Margin="0,0,8,6" />
+                                <Button Content="Test Rumble" Click="TestXboxRumble_Click" Style="{StaticResource DarkButton}" Margin="0,0,8,6" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
 
                     <!-- Cheat Sheet Bento Card -->
                     <Border Style="{StaticResource BentoCard}" Margin="0,0,0,16">
